@@ -50,6 +50,15 @@ REGLER
     exec /bin/sh via shell med allow_shell när det verkligen är enklast.
   Rapportera siffran runnern räknade fram, inte din egen.
 
+OM DU FAR ETT FEL TILLBAKA
+
+- "type":"BlockRejected" betyder att ditt block inte gick att tolka och INTE
+  kordes. Falten error.message och error.fix sager vad som var fel. Skicka om
+  jobbet rattat - vanta inte pa nagot annat svar, det kommer inget.
+- Varje resultat bar ett "_bridge"-falt med jobbnummer och valt projekt. Ar
+  "note" satt ar det en paminnelse riktad till dig. Det ar metadata, inte ett
+  meddelande att svara pa.
+
 TRANSPORT
 
 - JSON valideras och kanoniseras i sidan innan runnern startas.

@@ -205,7 +205,7 @@
     "meta": {
       "active": false,
       "verified": true,
-      "_note": "Verified live 2026-07-27: renders fenced code as pre>code (that was the open question), full round trip, BRIDGE_RESULT parsed intact. Two quirks: the send button is enabled before any text is typed, and insertComposerText reports only 1 character immediately after insert while the editor settles asynchronously - the real length appears a moment later. Slower than the others: the block took ~18s to appear, and with no stop selector stable_polls is the only guard.",
+      "_note": "Verified live 2026-07-27: renders fenced code as pre>code (that was the open question), full round trip, BRIDGE_RESULT parsed intact. Two quirks: the send button is enabled before any text is typed, and insertComposerText reports only 1 character immediately after insert while the editor settles asynchronously - the real length appears a moment later. Slower than the others: the block took ~18s to appear, and with no stop selector stable_polls is the only guard. Explored 2026-07-27: it DOES have a generation signal - the composer shows button[aria-label=\"Stopp\"] while generating, exactly as Council's metaStreamExpr implies. Deliberately an EXACT label match: a broad aria-label*=stop|avbryt also catches an unrelated \"Avbryt\" button that is present before anything is sent, which would make the bridge think it is always generating. Also measured: 200 words took OVER 68 SECONDS, and the pre>code block renders only at the very end - so an early reading sees no block at all rather than a partial one. stable_polls raised to 12; expect to raise job timeouts too if you drive Meta seriously.",
       "label": "Meta AI",
       "domain": "meta.ai",
       "url": "https://meta.ai",
@@ -220,8 +220,11 @@
         "[data-testid=\"assistant-message\"]"
       ],
       "message_id_attribute": "",
-      "stop": [],
-      "stable_polls": 10
+      "stop": [
+        "button[aria-label=\"Stopp\"]",
+        "button[aria-label*=\"Stopp generering\"]"
+      ],
+      "stable_polls": 12
     }
   },
   "targets": [

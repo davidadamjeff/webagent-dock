@@ -294,6 +294,13 @@ on runBridge()
 								chatResultPath)
 						end if
 						
+						set chatResultJSON to my injectBridgeState(¬
+							chatResultJSON, ¬
+							my bridgeStateField(jobNumber, targetId, ¬
+								my protocolReminderText(jobNumber, lastBlockWasRejected)))
+						
+						set lastBlockWasRejected to false
+						
 						my logStatus(bridgeHome, ¬
 							"JOB " & jobNumber & ¬
 							" | Sending BRIDGE_RESULT")
@@ -335,6 +342,83 @@ on runBridge()
 		delay pollDelaySeconds
 	end repeat
 end runBridge
+
+-- MARK: - Talking back to the model
+
+on rejectedBlockJSON(probeError, bridgeState)
+	-- A rejected block used to be archived, logged, and NOT mentioned to the
+	-- model. From its side that is a silent hang: it waits for a result to a
+	-- request it does not know was malformed. Same failure class that was fixed
+	-- on the send path and left on the receive path - and it bites hardest in a
+	-- long session, because drift makes bad blocks likelier exactly as the
+	-- conversation grows.
+	return "{" & ¬
+		"\"schema_version\":1," & ¬
+		"\"id\":null," & ¬
+		"\"action\":null," & ¬
+		"\"status\":\"error\"," & ¬
+		"\"ok\":false," & ¬
+		"\"data\":null," & ¬
+		"\"error\":{" & ¬
+		"\"type\":\"BlockRejected\"," & ¬
+		"\"message\":\"" & my jsonEscape(probeError) & "\"," & ¬
+		"\"fix\":\"Blocket kunde inte tolkas och kordes INTE. Skicka om det: " & ¬
+		"exakt en fenced kodruta, forsta raden BRIDGE:, sista raden :END:, och " & ¬
+		"giltig JSON emellan. Ingen text utanfor kodrutan.\"" & ¬
+		"}," & ¬
+		bridgeState & ¬
+		"}"
+end rejectedBlockJSON
+
+on bridgeStateField(jobNumber, targetId, noteText)
+	-- Rides along on the envelope that already goes back every round, instead of
+	-- costing a whole extra turn as a periodic reminder would. Roughly 40 tokens
+	-- against a median result of ~417, and because it sits INSIDE the JSON it
+	-- reads as metadata rather than as a message to answer.
+	set stateText to "\"_bridge\":{" & ¬
+		"\"job\":" & jobNumber & "," & ¬
+		"\"target\":\"" & my jsonEscape(targetId) & "\""
+
+	if noteText is not "" then
+		set stateText to stateText & ",\"note\":\"" & my jsonEscape(noteText) & "\""
+	end if
+
+	return stateText & "}"
+end bridgeStateField
+
+on protocolReminderText(jobNumber, lastWasRejected)
+	-- Adaptive: normally silent, a real correction right after a rejection, and
+	-- a light nudge every tenth job to counter drift over a long session.
+	if lastWasRejected then
+		return "Forra blocket forkastades. Ett jobb per svar, exakt en fenced " & ¬
+			"kodruta, BRIDGE: forst och :END: sist, giltig JSON emellan."
+	end if
+
+	if jobNumber > 0 and (jobNumber mod 10) is 0 then
+		return "Paminnelse: ett jobb per svar, exakt en fenced kodruta med " & ¬
+			"BRIDGE: och :END:, ingen text utanfor. Stora resultat ligger " & ¬
+			"komplett pa disk - las dem med read_file istallet for att be om " & ¬
+			"dem igen."
+	end if
+
+	return ""
+end protocolReminderText
+
+on injectBridgeState(resultJSON, stateField)
+	-- Splice the state field in before the closing brace. Done textually rather
+	-- than by re-serialising, because the runner's compact JSON is exactly what
+	-- has to reach the model unchanged.
+	set trimmed to resultJSON
+
+	repeat while trimmed ends with linefeed or trimmed ends with return or ¬
+		trimmed ends with space or trimmed ends with tab
+		set trimmed to text 1 thru -2 of trimmed
+	end repeat
+
+	if trimmed does not end with "}" then return resultJSON
+
+	return (text 1 thru -2 of trimmed) & "," & stateField & "}"
+end injectBridgeState
 
 -- MARK: - Provider selection
 
