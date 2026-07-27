@@ -1658,6 +1658,16 @@ def action_search(
 
     pattern_text = ensure_string(request.get("pattern"), "pattern", allow_empty=False)
 
+    # Verified live 2026-07-27: asked to list files by name, ChatGPT reached
+    # straight for search and invented "type": "path". Finding a file by NAME is
+    # at least as common as grepping contents, and without it the assistant
+    # reads every file in the tree to get zero matches - here 29 files including
+    # several megabytes of message exports - and then falls back to list_dir.
+    match_mode = ensure_string(request.get("match", "content"), "match").lower()
+
+    if match_mode not in {"content", "name", "both"}:
+        raise BridgeError('match must be "content", "name" or "both"')
+
     ignore_case = True
 
     if "ignore_case" in request:
@@ -1715,6 +1725,29 @@ def action_search(
             if glob_filter and not candidate.match(glob_filter):
                 continue
 
+            relative = relative_or_absolute(candidate, project_root)
+
+            if match_mode in ("name", "both") and pattern.search(candidate.name):
+                try:
+                    size = candidate.stat().st_size
+                except OSError:
+                    size = 0
+
+                matches.append(
+                    {
+                        "path": relative,
+                        "kind": "name",
+                        "size_bytes": size,
+                    }
+                )
+
+                if len(matches) >= max_results:
+                    truncated = True
+                    break
+
+            if match_mode == "name":
+                continue
+
             try:
                 if candidate.stat().st_size > SEARCH_MAX_FILE_BYTES:
                     files_skipped += 1
@@ -1729,7 +1762,6 @@ def action_search(
                 continue
 
             files_scanned += 1
-            relative = relative_or_absolute(candidate, project_root)
 
             for number, line in enumerate(
                 blob.decode("utf-8", "replace").splitlines(),
@@ -1755,6 +1787,7 @@ def action_search(
 
     return {
         "pattern": pattern_text,
+        "match": match_mode,
         "root": relative_or_absolute(root, project_root),
         "match_count": len(matches),
         "files_scanned": files_scanned,
@@ -1780,6 +1813,63 @@ def action_ping(
             "best_effort unless allow_outside_project=true"
         ),
     }
+
+
+# Verified live 2026-07-27: ChatGPT sent {"action":"search","type":"path"},
+# expecting a filename search. The runner ignored the unknown key, searched file
+# CONTENTS instead, and returned zero matches - so the assistant believed it had
+# asked one thing and been answered about another, and burned a round finding
+# out. Unknown keys are now refused with the list of what is accepted, which
+# turns a silent mismatch into one corrective sentence.
+COMMON_KEYS = frozenset({
+    "schema_version",
+    "id",
+    "action",
+    "allow_outside_project",
+    "allow_shell",
+})
+
+PROCESS_KEYS = frozenset({
+    "cwd",
+    "env",
+    "stdin",
+    "stdin_base64",
+    "timeout_seconds",
+    "max_capture_chars",
+    "expect_exit_codes",
+})
+
+ACTION_KEYS = {
+    "exec": PROCESS_KEYS | {"argv"},
+    "shell": PROCESS_KEYS | {"command", "shell"},
+    "write_file": frozenset({"path", "content", "encoding", "mode"}),
+    "replace_in_file": frozenset({"path", "old", "new", "replace_all"}),
+    "read_file": frozenset({"path", "encoding", "max_bytes"}),
+    "list_dir": frozenset({"path", "limit"}),
+    "search": frozenset({
+        "pattern", "path", "glob", "max_results", "ignore_case", "match",
+    }),
+    "stat": frozenset({"path"}),
+    "ping": frozenset(),
+}
+
+
+def validate_request_keys(request: Mapping[str, Any], action: str) -> None:
+    allowed = COMMON_KEYS | ACTION_KEYS.get(action, frozenset())
+    unknown = sorted(set(request) - allowed)
+
+    if not unknown:
+        return
+
+    raise BridgeError(
+        "unknown field%s for action %s: %s. Accepted: %s"
+        % (
+            "" if len(unknown) == 1 else "s",
+            action,
+            ", ".join(unknown),
+            ", ".join(sorted(allowed)),
+        )
+    )
 
 
 ACTION_HANDLERS = {
@@ -2025,9 +2115,11 @@ def handle_request(
 
     if action not in ACTION_HANDLERS:
         raise BridgeError(
-            "unsupported action: %s"
-            % action
+            "unsupported action: %s. Available: %s"
+            % (action, ", ".join(sorted(ACTION_HANDLERS)))
         )
+
+    validate_request_keys(request, action)
 
     schema = request.get(
         "schema_version",

@@ -213,6 +213,42 @@ def test_search_caps_results(project):
     assert out["data"]["truncated"] is True
 
 
+def test_search_by_name_finds_files_without_reading_them(project):
+    """Verified live 2026-07-27: ChatGPT reached for search to list files by
+    name and invented "type": "path". Content-only search read the whole tree
+    for zero matches."""
+    (project / "tmp" / "David-Anna-2026-07-20-json.txt").write_text("x\n", encoding="utf-8")
+    (project / "tmp" / "David-Agnes-2026-07-01-json.txt").write_text("x\n", encoding="utf-8")
+    out = run_request(project, req(action="search", pattern=r"David-Anna-.*\.txt",
+                                   path="tmp", match="name"))
+    assert out["ok"] is True
+    assert out["data"]["match_count"] == 1
+    assert out["data"]["files_scanned"] == 0, "name mode must not read contents"
+    assert out["data"]["matches"][0]["kind"] == "name"
+
+
+def test_search_rejects_an_unknown_match_mode(project):
+    out = run_request(project, req(action="search", pattern="x", match="path"))
+    assert out["ok"] is False
+    assert "match must be" in out["error"]["message"]
+
+
+def test_unknown_field_is_refused_with_the_accepted_list(project):
+    """Silently ignoring an unknown key makes the assistant think it asked for
+    something it did not. Fail loudly and say what is accepted."""
+    out = run_request(project, req(action="search", pattern="x", type="path"))
+    assert out["ok"] is False
+    message = out["error"]["message"]
+    assert "unknown field for action search: type" in message
+    assert "match" in message, "the error must name the field it should have used"
+
+
+def test_unknown_action_lists_the_real_ones(project):
+    out = run_request(project, req(action="grep", pattern="x"))
+    assert out["ok"] is False
+    assert "replace_in_file" in out["error"]["message"]
+
+
 def test_search_rejects_a_bad_pattern(project):
     out = run_request(project, req(action="search", pattern="([unclosed"))
     assert out["ok"] is False
