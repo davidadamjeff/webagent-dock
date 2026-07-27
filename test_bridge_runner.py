@@ -499,8 +499,20 @@ def test_applescript_stays_utf8():
     """
     source = Path(__file__).with_name("Bryggan.applescript")
     raw = source.read_bytes()
+
+    # A BOM is what makes Script Editor read it as UTF-8. Without one it guesses,
+    # guesses MacRoman, and every continuation glyph becomes two characters:
+    # "message \u00ac" reads as "message \u00c2\u00ac", and compiling fails with
+    # "Forvantade uttryck men hittade okand token". osacompile always got it
+    # right, which is why the command line looked fine while opening the file
+    # did not. Verified 2026-07-27.
+    assert raw[:3] == b"\xef\xbb\xbf", (
+        "Bryggan.applescript has lost its UTF-8 BOM; Script Editor will misread "
+        "it as MacRoman and refuse to compile"
+    )
+
     try:
-        text = raw.decode("utf-8")
+        text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
         raise AssertionError(
             "Bryggan.applescript is not UTF-8 (Script Editor re-saved it as "

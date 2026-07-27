@@ -1,4 +1,4 @@
--- Bryggan 5.0
+﻿-- Bryggan 5.0
 --
 -- Robust signature-based Safari listener for bridge_runner.py.
 --
