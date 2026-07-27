@@ -64,17 +64,80 @@ generic.
 
 ## Start
 
-1. Open the intended ChatGPT conversation in Safari.
-2. Run `Bryggan.applescript`, or `Bryggan.app`.
-3. **Pick a target.**
-4. Pick a mode, if the target has any.
-5. Pick a folder, if the target asks for one.
-6. Describe in one line what ChatGPT should do (optional).
+```bash
+osascript ~/Library/Mobile\ Documents/com~apple~CloudDocs/Bryggan/Bryggan.applescript
+```
 
-Bryggan then generates the brief, attaches to the tab, and sends one handshake
-containing the protocol, the actions, the safety rules and the current state —
-about 1500–2000 tokens. A cold session starts warm instead of being handed a
-reading list.
+No macOS dialogs. Bryggan attaches to the chat tab, sends a bootstrap prompt
+carrying the protocol and the target menu, and then **the model asks you** which
+project this is about. You only ever talk to one thing.
+
+```text
+Hej David! Vilket projekt vill du arbeta med?
+  Peroptyx - Maps Search assessment [peroptyx]
+  Messenger-export - iMessage-historik [messenger]
+  Fritt - jag väljer katalog och beskriver själv [free]
+```
+
+You answer in the chat. The model then sends a `set_target` job, which the
+controller — not the runner — handles: it switches the project root, runs that
+target's brief and returns it. `set_target` can be re-run at any time to change
+project mid-session, and the choice is persisted to `.bridge/state.json`, so a
+restart resumes instead of leaving the model believing a project is still
+selected while the controller has forgotten.
+
+For the free target, include the folder:
+
+```json
+{"schema_version":1,"id":"valj","action":"set_target","target":"free",
+ "root":"/absolute/path"}
+```
+
+Until a target is chosen only `set_target` and `ping` are allowed; anything else
+is refused with the menu attached rather than guessing a root.
+
+**Ordinary conversation does not touch the bridge.** The listener reads only the
+last message, only if it is from the model, and runs it only if it contains both
+`BRIDGE:` and `:END:` around valid JSON. Prose, explanations and unmarked code
+examples are ignored and polling continues, so you can discuss freely between
+jobs. A fenced code block is preferred but not required — Gemini has been seen
+emitting a perfectly valid block as plain text.
+
+## Choosing a model
+
+`config.json` → `providers`. Set `active_provider` to the id you want.
+
+| Provider | Verified live | Notes |
+| --- | --- | --- |
+| `chatgpt` | yes | strongest DOM: a real message id plus two stop signals |
+| `gemini` | yes | large context; sometimes emits the block as plain text |
+| `meta` | yes | slow — 200 words took over 68 seconds |
+| `claude` | no | has a stop button, so likely the sturdiest of the untested |
+| `grok` | no | input selector `[contenteditable="true"]` is dangerously generic |
+| `deepseek`, `qwen`, `mistral`, `kimi` | no | selectors present, never round-tripped |
+
+Per provider: `input`, `send`, `assistant`, `stop`, `message_id_attribute`,
+`send_mode` (`button`, or `enter` — Kimi has no send button) and `stable_polls`.
+Only ChatGPT exposes a per-message id; elsewhere the dedupe signature falls back
+to turn index plus content hash.
+
+`verified: true` means somebody watched a full round trip, not that a selector
+exists. A test enforces that, and each verified provider carries a `_note` about
+what was actually tested. **Do not trust Council's assumptions**: it passes
+"never streaming" for several services, and copying that left both Gemini and
+Meta marked as having no generation signal when both in fact have one. Getting
+that wrong matters, because the code block renders *before* generation finishes.
+
+## Errors you will see
+
+- **`BlockRejected`** — the block could not be parsed and did **not** run;
+  `error.fix` says what to correct. Previously a malformed block was archived and
+  silently ignored, which from the model's side is an unexplainable hang. Now it
+  self-corrects: verified against Gemini with a deliberately broken block.
+- **`_bridge`** — rides along on every result with the job number and target. Its
+  `note` is adaptive: a correction right after a rejection, a light protocol
+  reminder every tenth job, silent otherwise. About 40 tokens against a median
+  result of ~417.
 
 ## Safety
 
@@ -92,6 +155,19 @@ reading list.
   whole tree.
 - Every job is archived under Bryggan's own `.bridge/sessions/`, never in the
   target folder. Pruned at 21 days on startup.
+
+### Audit and retention
+
+Every job is archived under Bryggan's own `.bridge/sessions/`, never in the
+target folder — the controller hands the runner `--audit-root`, so pointing the
+bridge at somebody else's project does not litter it.
+
+At startup Bryggan prunes session directories older than 21 days **and** trims
+`controller.log` and `bridge.log` to their most recent half once either passes
+1 MB. Only the sessions were pruned before, and controller.log is the chatty one:
+tab lookup alone produced 150 of 379 lines after a single day, which is why that
+debug output now sits behind the `debugLogging` property (set it to `true` to get
+it back while chasing a tab problem).
 
 ## Actions
 

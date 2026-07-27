@@ -487,6 +487,77 @@ def test_broken_config_is_loud():
             shutil.copy(backup, source)
 
 
+def test_applescript_stays_utf8():
+    """Script Editor re-saves .applescript as MacRoman.
+
+    It has already happened once: the file came back as MacRoman, git treated it
+    as binary and showed 'Binary files differ' instead of a diff, and every
+    Swedish character plus the continuation glyph broke. Fail loudly rather than
+    discover it in a diff three weeks later. Fix with:
+      python3 -c "p='Bryggan.applescript';import io;\
+        open(p,'w',encoding='utf-8').write(open(p,'rb').read().decode('mac_roman'))"
+    """
+    source = Path(__file__).with_name("Bryggan.applescript")
+    raw = source.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AssertionError(
+            "Bryggan.applescript is not UTF-8 (Script Editor re-saved it as "
+            "MacRoman?): %s" % exc
+        )
+    assert "\u00ac" in text, "the AppleScript continuation glyph is missing"
+    assert "\u00e4" in text or "\u00f6" in text, "Swedish characters are mangled"
+
+
+def test_applescript_compiles():
+    """osacompile is the only real syntax check; skip where unavailable."""
+    import shutil as _shutil
+    if not _shutil.which("osacompile"):
+        pytest.skip("osacompile not available")
+    import tempfile as _tf
+    source = Path(__file__).with_name("Bryggan.applescript")
+    with _tf.TemporaryDirectory() as tmp:
+        done = subprocess.run(
+            ["osacompile", "-o", str(Path(tmp) / "b.scpt"), str(source)],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False,
+        )
+        assert done.returncode == 0, done.stdout.decode()
+
+
+def test_log_rotation_trims_and_keeps_the_tail(tmp_path):
+    """Retention only pruned .bridge/sessions; the logs grew without limit."""
+    root = tmp_path / "audit"
+    (root / ".bridge").mkdir(parents=True)
+    log = root / ".bridge" / "controller.log"
+    log.write_text("\n".join("line %d padding padding" % i for i in range(80_000)),
+                   encoding="utf-8")
+    before = log.stat().st_size
+    done = subprocess.run(
+        [sys.executable, str(RUNNER), "--audit-root", str(root), "--prune-days", "21"],
+        stdout=subprocess.PIPE, check=False,
+    )
+    summary = json.loads(done.stdout.decode())
+    assert "controller.log" in summary["rotated"]
+    assert log.stat().st_size < before
+    text = log.read_text(encoding="utf-8")
+    assert text.startswith("--- trimmed ")
+    assert "line 79999" in text, "the most recent lines must survive"
+
+
+def test_small_logs_are_left_alone(tmp_path):
+    root = tmp_path / "audit"
+    (root / ".bridge").mkdir(parents=True)
+    log = root / ".bridge" / "bridge.log"
+    log.write_text("short\n", encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, str(RUNNER), "--audit-root", str(root), "--prune-days", "21"],
+        stdout=subprocess.PIPE, check=False,
+    )
+    assert json.loads(done.stdout.decode())["rotated"] == []
+    assert log.read_text(encoding="utf-8") == "short\n"
+
+
 def test_config_lists_targets():
     rows = [r for r in config("list-targets").split("|~~|") if r]
     assert len(rows) >= 3

@@ -56,6 +56,7 @@ property composerTimeoutSeconds : 180
 property maxChatResultCharacters : 24000
 property bridgeRetentionDays : 21
 property sendAttempts : 3
+property debugLogging : false
 
 -- Provider selectors, filled from config.json by loadProvider(). Defaults are
 -- ChatGPT's, so a missing provider entry degrades to what was already verified
@@ -135,14 +136,12 @@ on runBridge()
 			"Selektorerna kommer fran Council men ar otestade i Bryggan.")
 	end if
 	
-	set chatDefaults to my readConfig(configReaderPath, {"chat"})
-	set chatItems to my splitText(chatDefaults, "|~|")
-	
-	if (count of chatItems) is greater than or equal to 3 then
-		set targetConversationURL to item 1 of chatItems
-		set preferredProjectURLFragment to item 2 of chatItems
-		set preferredConversationFragment to item 3 of chatItems
-	end if
+	-- The conversation target comes from loadProvider(), which already falls back
+	-- to the shared "chat" section inside bryggan_config.py. Reading "chat" again
+	-- here used to OVERWRITE the provider's own conversation_url and fragments a
+	-- few lines after loadProvider had set them. Invisible today because both are
+	-- https://chatgpt.com/ with empty fragments, but it silently discarded any
+	-- per-provider pinned conversation, which the config explicitly supports.
 	
 	set targetInfo to my findChatGPTTab(bridgeHome)
 	set targetWindowId to item 1 of targetInfo
@@ -1137,12 +1136,12 @@ end prepareResultForChat
 -- MARK: - Safari tab handling
 
 on findChatGPTTab(bridgeHome)
-	my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Söker efter Safari-flik...")
+	my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Söker efter Safari-flik...")
 	tell application "Safari"
 		activate
 		
 		if (count of windows) is 0 then
-			my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Inga fönster hittades. Skapar nytt.")
+			my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Inga fönster hittades. Skapar nytt.")
 			make new document with properties {URL:targetConversationURL}
 			delay 1
 			return {id of front window, 1, targetConversationURL}
@@ -1163,7 +1162,7 @@ on findChatGPTTab(bridgeHome)
 						if candidateText contains "chatgpt.com" and candidateText contains preferredConversationFragment then
 							set current tab of safariWindow to safariTab
 							set wId to id of safariWindow
-							my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Hittade exakt konversation i fönster-ID " & wId & ", flik-index " & tabNumber)
+							my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Hittade exakt konversation i fönster-ID " & wId & ", flik-index " & tabNumber)
 							return {wId, tabNumber, candidateText}
 						end if
 					end if
@@ -1183,14 +1182,14 @@ on findChatGPTTab(bridgeHome)
 					if my isPreferredChatURL(candidateURL) then
 						set current tab of safariWindow to safariTab
 						set wId to id of safariWindow
-						my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Hittade projekt-matchande flik i fönster-ID " & wId & ", flik-index " & tabNumber)
+						my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Hittade projekt-matchande flik i fönster-ID " & wId & ", flik-index " & tabNumber)
 						return {wId, tabNumber, candidateURL as text}
 					end if
 				end try
 			end repeat
 		end repeat
 		
-		my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Hittade ingen passande flik, skapar ny.")
+		my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Hittade ingen passande flik, skapar ny.")
 		
 		-- Nothing usable is open. Create ONE tab and wait for it to load.
 		--
@@ -1283,7 +1282,7 @@ on targetStillExists(targetWindowId, targetTabIndex, bridgeHome)
 	try
 		tell application "Safari"
 			if not (exists window id targetWindowId) then
-				my logStatus(bridgeHome, "DEBUG | targetStillExists | Fönster-ID " & targetWindowId & " existerar inte längre.")
+				my logDebug(bridgeHome, "DEBUG | targetStillExists | Fönster-ID " & targetWindowId & " existerar inte längre.")
 				return false
 			end if
 			
@@ -1291,7 +1290,7 @@ on targetStillExists(targetWindowId, targetTabIndex, bridgeHome)
 			set tabCount to count of tabs of safariWindow
 			
 			if targetTabIndex is less than 1 or targetTabIndex is greater than tabCount then
-				my logStatus(bridgeHome, "DEBUG | targetStillExists | Flik-index " & targetTabIndex & " är ogiltigt (fönstret har " & tabCount & " flikar).")
+				my logDebug(bridgeHome, "DEBUG | targetStillExists | Flik-index " & targetTabIndex & " är ogiltigt (fönstret har " & tabCount & " flikar).")
 				return false
 			end if
 			
@@ -1299,25 +1298,25 @@ on targetStillExists(targetWindowId, targetTabIndex, bridgeHome)
 		end tell
 		
 		if candidateURL is missing value then
-			my logStatus(bridgeHome, "DEBUG | targetStillExists | Fliken har ingen URL (missing value).")
+			my logDebug(bridgeHome, "DEBUG | targetStillExists | Fliken har ingen URL (missing value).")
 			return false
 		end if
 		
 		set urlText to candidateURL as text
 		
 		if not (urlText contains "chatgpt.com") then
-			my logStatus(bridgeHome, "DEBUG | targetStillExists | URL matchar inte chatgpt.com: " & urlText)
+			my logDebug(bridgeHome, "DEBUG | targetStillExists | URL matchar inte chatgpt.com: " & urlText)
 			return false
 		end if
 		
 		if preferredProjectURLFragment is not "" and (urlText does not contain preferredProjectURLFragment) then
-			my logStatus(bridgeHome, "DEBUG | targetStillExists | URL saknar fragment '" & preferredProjectURLFragment & "': " & urlText)
+			my logDebug(bridgeHome, "DEBUG | targetStillExists | URL saknar fragment '" & preferredProjectURLFragment & "': " & urlText)
 			return false
 		end if
 		
 		return true
 	on error errorMessage number errorNumber
-		my logStatus(bridgeHome, "DEBUG | targetStillExists | Krasch i AppleScript (" & errorNumber & "): " & errorMessage)
+		my logDebug(bridgeHome, "DEBUG | targetStillExists | Krasch i AppleScript (" & errorNumber & "): " & errorMessage)
 		return false
 	end try
 end targetStillExists
@@ -1669,6 +1668,12 @@ on openLogTerminal(auditRoot)
 		do script terminalCommand
 	end tell
 end openLogTerminal
+
+on logDebug(auditRoot, messageText)
+	-- Tab lookup accounted for 150 of 379 controller lines. Useful while chasing
+	-- the runaway-tab bug, noise afterwards. Flip debugLogging to get it back.
+	if debugLogging then my logStatus(auditRoot, messageText)
+end logDebug
 
 on logStatus(auditRoot, messageText)
 	set bridgeDirectory to auditRoot & "/.bridge"
