@@ -1,0 +1,44 @@
+{
+  "schema": 1,
+
+  "_comment": "Bryggan configuration. 'chat' is the default ChatGPT tab; a target may override it. 'targets' is the list you pick from when Bryggan starts. Placeholders in brief/root: {bryggan} = this folder, {root} = the target root, {icloud} = iCloud Drive root.",
+
+  "chat": {
+    "conversation_url": "https://chatgpt.com/",
+    "project_fragment": "",
+    "conversation_fragment": ""
+  },
+
+  "retention_days": 21,
+
+  "targets": [
+    {
+      "id": "peroptyx",
+      "label": "Peroptyx - Maps Search assessment",
+      "root": "{icloud}/Peroptyx",
+      "handshake": "profiles/peroptyx/handshake.md",
+      "brief": ["/usr/bin/python3", "{bryggan}/profiles/peroptyx/brief.py", "--root", "{root}"],
+      "modes": ["live", "simulator"],
+      "conversation_url": "https://chatgpt.com/g/g-p-6a634e172a988191be4f9e5c66b88ee7/c/6a6353d9-e398-83ed-90b9-fddefb1f07cc",
+      "project_fragment": "g-p-6a634e172a988191be4f9e5c66b88ee7",
+      "conversation_fragment": "/c/6a6353d9-e398-83ed-90b9-fddefb1f07cc"
+    },
+    {
+      "id": "messenger",
+      "label": "Messenger-export - iMessage-historik",
+      "root": "{icloud}/01_Projekt/Utveckling/messenger-skill",
+      "handshake": "profiles/messenger/handshake.md",
+      "brief": ["/usr/bin/python3", "{bryggan}/profiles/messenger/brief.py", "--root", "{root}"],
+      "modes": []
+    },
+    {
+      "id": "free",
+      "label": "Fritt - jag valjer katalog och beskriver sjalv",
+      "root": "{icloud}",
+      "ask_root": true,
+      "handshake": "profiles/free/handshake.md",
+      "brief": ["/usr/bin/python3", "{bryggan}/profiles/free/brief.py", "--root", "{root}"],
+      "modes": []
+    }
+  ]
+}
