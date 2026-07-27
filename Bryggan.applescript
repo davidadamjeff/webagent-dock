@@ -836,8 +836,16 @@ on latestBridgeJobProbe(targetWindowId, targetTabIndex)
 	--    different requests, and the controller re-marks the visible block after
 	--    every send.
 	--
-	-- What does NOT vary is the requirement that the block be rendered as
-	-- pre>code with both markers present. A service that reformats fenced code
+	-- The block is preferably a fenced code block, but a plain-text message is
+	-- accepted as a fallback. Verified live 2026-07-27: Gemini emitted a
+	-- perfectly correct set_target block as PLAIN TEXT rather than in a code
+	-- block, and a probe that only looked inside pre>code was blind to it - the
+	-- controller sat waiting while the model waited back. Whether the model
+	-- fences the block is the model's choice, and whether the renderer produces
+	-- pre>code is the service's; neither is a safety property. The real gate is
+	-- both markers plus valid JSON, and that is applied either way.
+	--
+	-- What does NOT vary is the requirement that both markers be present. A service that reformats fenced code
 	-- cannot be driven at all, which is why every provider except ChatGPT is
 	-- flagged verified:false until it has actually been round-tripped.
 	try
@@ -865,9 +873,22 @@ on latestBridgeJobProbe(targetWindowId, targetTabIndex)
 			" if(!turns.length)return '';" & ¬
 			" const msg=turns[turns.length-1];" & ¬
 			" const blocks=[...msg.querySelectorAll('pre code')];" & ¬
-			" if(!blocks.length)return '';" & ¬
-			" const blockIndex=blocks.length-1;" & ¬
-			" const text=(blocks[blockIndex].innerText||blocks[blockIndex].textContent||'').trim();" & ¬
+			" let blockIndex=-1;" & ¬
+			" let text='';" & ¬
+			" for(let i=blocks.length-1;i>=0;i--){" & ¬
+			"  const candidate=(blocks[i].innerText||blocks[i].textContent||'').trim();" & ¬
+			"  if(candidate.indexOf('BRIDGE:')>=0&&candidate.indexOf(':END:')>=0){" & ¬
+			"   blockIndex=i;" & ¬
+			"   text=candidate;" & ¬
+			"   break;" & ¬
+			"  }" & ¬
+			" }" & ¬
+			" if(blockIndex<0){" & ¬
+			"  const whole=(msg.innerText||msg.textContent||'').trim();" & ¬
+			"  if(whole.indexOf('BRIDGE:')<0||whole.indexOf(':END:')<0)return '';" & ¬
+			"  blockIndex=99;" & ¬
+			"  text=whole;" & ¬
+			" }" & ¬
 			" const from=text.indexOf('BRIDGE:');" & ¬
 			" const to=text.lastIndexOf(':END:');" & ¬
 			" if(from<0||to<0||to<=from)return '';" & ¬
