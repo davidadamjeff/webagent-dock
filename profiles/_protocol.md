@@ -15,6 +15,10 @@ ACTIONS
 - exec            - kör en process med argv. Förstahandsval.
 - search          - projektbegränsad regexsökning. Använd denna istället för
                     grep-pipelines; den kräver inga extra flaggor.
+                    "match":"content" (standard) söker i filinnehåll.
+                    "match":"name" söker FILNAMN utan att läsa filerna - använd
+                    den när du letar efter filer, inte text.
+                    Övriga fält: path, glob, max_results, ignore_case.
 - read_file       - läs en fil.
 - replace_in_file - exakt textersättning: {"path","old","new"}. Matchningen
                     måste vara unik, annars vägrar den. Använd denna för
@@ -36,6 +40,8 @@ REGLER
   skillnad), sätt "expect_exit_codes": [0,1] så rapporteras det inte som fel.
 - Långa jobb: sätt "timeout_seconds" högre än standardvärdet 120.
 - Använd inte sudo eller interaktiva program.
+- Okända fält avvisas. Felmeddelandet listar vilka som accepteras för den
+  actionen - läs listan istället för att gissa en gång till.
 
 TRANSPORT
 
