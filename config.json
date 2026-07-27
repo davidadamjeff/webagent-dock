@@ -1,34 +1,251 @@
 {
   "schema": 1,
-
-  "_comment": "Bryggan configuration. 'chat' is the default ChatGPT tab; a target may override it. 'targets' is the list you pick from when Bryggan starts. Placeholders in brief/root: {bryggan} = this folder, {root} = the target root, {icloud} = iCloud Drive root.",
-
-  "chat": {
-    "conversation_url": "https://chatgpt.com/",
-    "project_fragment": "",
-    "conversation_fragment": ""
-  },
-
+  "_comment": "Bryggan configuration. 'active_provider' picks which chat service to drive; set exactly one provider to active:true, or name it here. Selectors were lifted from the Council project (01_Projekt/Utveckling/Council/ask-once.applescript). Placeholders in brief/root: {bryggan} = this folder, {root} = the target root, {icloud} = iCloud Drive root.",
+  "active_provider": "chatgpt",
   "retention_days": 21,
-
+  "providers": {
+    "chatgpt": {
+      "active": true,
+      "verified": true,
+      "label": "ChatGPT",
+      "domain": "chatgpt.com",
+      "url": "https://chatgpt.com/",
+      "conversation_url": "",
+      "project_fragment": "",
+      "conversation_fragment": "",
+      "input": [
+        "div#prompt-textarea",
+        "#prompt-textarea",
+        "[contenteditable=\"true\"]"
+      ],
+      "send": [
+        "[data-testid=\"send-button\"]",
+        "button[aria-label*=\"Skicka\"]",
+        "button[aria-label*=\"Send\"]"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        "[data-message-author-role=\"assistant\"]"
+      ],
+      "message_id_attribute": "data-message-id",
+      "stop": [
+        "button[data-testid=\"stop-button\"]",
+        ".streaming-animation",
+        "button[aria-label*=\"Avbryt generering\"]"
+      ],
+      "stable_polls": 4,
+      "_note": "conversation_url/fragment are intentionally EMPTY: attach to whichever chatgpt.com tab is open. The previous hardcoded /g/g-p-.../c/... project URL became inaccessible to the logged-in account ('Du har inte atkomst till det har projektet'), so the tab never loaded, never matched the fragment, and every run spawned another tab. Only fill these in if you want to pin one conversation, and expect to update them when it changes."
+    },
+    "claude": {
+      "active": false,
+      "verified": false,
+      "label": "Claude",
+      "domain": "claude.ai",
+      "url": "https://claude.ai/new",
+      "input": [
+        "[data-testid=\"chat-input\"]",
+        "div[contenteditable=\"true\"]"
+      ],
+      "send": [
+        "button[aria-label=\"Send message\"]",
+        "button[aria-label*=\"Skicka\"]",
+        "button[aria-label*=\"Send\"]"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        ".font-claude-response"
+      ],
+      "message_id_attribute": "",
+      "stop": [
+        "[data-testid=\"stop-button\"]",
+        "button[aria-label*=\"Stop\"]",
+        "button[aria-label*=\"stop\"]"
+      ],
+      "stable_polls": 4
+    },
+    "gemini": {
+      "active": false,
+      "verified": false,
+      "label": "Gemini",
+      "domain": "gemini.google.com",
+      "url": "https://gemini.google.com/app",
+      "input": [
+        ".ql-editor",
+        "div[contenteditable=\"true\"]"
+      ],
+      "send": [
+        "button[aria-label=\"Skicka meddelande\"]",
+        "button[aria-label*=\"Send message\"]",
+        "button[aria-label*=\"Skicka\"]"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        ".model-response-text"
+      ],
+      "message_id_attribute": "",
+      "stop": [],
+      "stable_polls": 8
+    },
+    "grok": {
+      "active": false,
+      "verified": false,
+      "label": "Grok",
+      "domain": "grok.com",
+      "url": "https://grok.com",
+      "input": [
+        "[contenteditable=\"true\"]",
+        "textarea"
+      ],
+      "send": [
+        "button[aria-label=\"Skicka\"]",
+        "button[aria-label*=\"Send\"]"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        ".response-content-markdown"
+      ],
+      "message_id_attribute": "",
+      "stop": [],
+      "stable_polls": 8
+    },
+    "deepseek": {
+      "active": false,
+      "verified": false,
+      "label": "DeepSeek",
+      "domain": "chat.deepseek.com",
+      "url": "https://chat.deepseek.com",
+      "input": [
+        "textarea"
+      ],
+      "send": [
+        ".ds-button--primary"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        ".ds-markdown"
+      ],
+      "message_id_attribute": "",
+      "stop": [],
+      "stable_polls": 8
+    },
+    "qwen": {
+      "active": false,
+      "verified": false,
+      "label": "Qwen",
+      "domain": "chat.qwen.ai",
+      "url": "https://chat.qwen.ai",
+      "input": [
+        "textarea.message-input-textarea",
+        "textarea[placeholder=\"How can I help you today?\"]",
+        "textarea"
+      ],
+      "send": [
+        "button.send-button[aria-label=\"Send\"]",
+        "button.send-button",
+        ".chat-prompt-send-button button"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        ".qwen-chat-message-assistant"
+      ],
+      "message_id_attribute": "",
+      "stop": [],
+      "stable_polls": 8
+    },
+    "mistral": {
+      "active": false,
+      "verified": false,
+      "label": "Mistral",
+      "domain": "chat.mistral.ai",
+      "url": "https://chat.mistral.ai/work",
+      "input": [
+        "div[contenteditable=\"true\"]"
+      ],
+      "send": [
+        "button[aria-label=\"Send\"]",
+        "button[aria-label*=\"Skicka\"]"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        "[data-testid=\"text-message-part\"]",
+        "[data-testid=\"ai-message-body\"]"
+      ],
+      "message_id_attribute": "",
+      "stop": [
+        "[data-testid=\"stop-button\"]",
+        "button[aria-label*=\"Stoppa\"]"
+      ],
+      "stable_polls": 8
+    },
+    "kimi": {
+      "active": false,
+      "verified": false,
+      "label": "Kimi",
+      "domain": "kimi.com",
+      "url": "https://www.kimi.com/",
+      "input": [
+        "[role=\"textbox\"][contenteditable=\"true\"]"
+      ],
+      "send": [],
+      "send_mode": "enter",
+      "assistant": [
+        ".segment.segment-assistant .markdown-container:not(.toolcall-content-text)",
+        ".chat-content-item-assistant .markdown-container:not(.toolcall-content-text)"
+      ],
+      "message_id_attribute": "",
+      "stop": [],
+      "stable_polls": 8
+    },
+    "meta": {
+      "active": false,
+      "verified": false,
+      "_note": "Included on request, but whether meta.ai renders fenced code as pre>code was never confirmed - open meta.ai, ask for a fenced JSON block, and check before trusting this. If it does not, Bryggan cannot read jobs from it at all.",
+      "label": "Meta AI",
+      "domain": "meta.ai",
+      "url": "https://meta.ai",
+      "input": [
+        "[data-testid=\"composer-input\"][contenteditable=\"true\"]"
+      ],
+      "send": [
+        "button[data-testid=\"composer-send-button\"]"
+      ],
+      "send_mode": "button",
+      "assistant": [
+        "[data-testid=\"assistant-message\"]"
+      ],
+      "message_id_attribute": "",
+      "stop": [],
+      "stable_polls": 8
+    }
+  },
   "targets": [
     {
       "id": "peroptyx",
       "label": "Peroptyx - Maps Search assessment",
       "root": "{icloud}/Peroptyx",
       "handshake": "profiles/peroptyx/handshake.md",
-      "brief": ["/usr/bin/python3", "{bryggan}/profiles/peroptyx/brief.py", "--root", "{root}"],
-      "modes": ["live", "simulator"],
-      "conversation_url": "https://chatgpt.com/g/g-p-6a634e172a988191be4f9e5c66b88ee7/c/6a6353d9-e398-83ed-90b9-fddefb1f07cc",
-      "project_fragment": "g-p-6a634e172a988191be4f9e5c66b88ee7",
-      "conversation_fragment": "/c/6a6353d9-e398-83ed-90b9-fddefb1f07cc"
+      "brief": [
+        "/usr/bin/python3",
+        "{bryggan}/profiles/peroptyx/brief.py",
+        "--root",
+        "{root}"
+      ],
+      "modes": [
+        "live",
+        "simulator"
+      ]
     },
     {
       "id": "messenger",
       "label": "Messenger-export - iMessage-historik",
       "root": "{icloud}/01_Projekt/Utveckling/messenger-skill",
       "handshake": "profiles/messenger/handshake.md",
-      "brief": ["/usr/bin/python3", "{bryggan}/profiles/messenger/brief.py", "--root", "{root}"],
+      "brief": [
+        "/usr/bin/python3",
+        "{bryggan}/profiles/messenger/brief.py",
+        "--root",
+        "{root}"
+      ],
       "modes": []
     },
     {
@@ -37,7 +254,12 @@
       "root": "{icloud}",
       "ask_root": true,
       "handshake": "profiles/free/handshake.md",
-      "brief": ["/usr/bin/python3", "{bryggan}/profiles/free/brief.py", "--root", "{root}"],
+      "brief": [
+        "/usr/bin/python3",
+        "{bryggan}/profiles/free/brief.py",
+        "--root",
+        "{root}"
+      ],
       "modes": []
     }
   ]

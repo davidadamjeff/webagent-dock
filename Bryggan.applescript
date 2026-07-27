@@ -57,6 +57,20 @@ property maxChatResultCharacters : 24000
 property bridgeRetentionDays : 21
 property sendAttempts : 3
 
+-- Provider selectors, filled from config.json by loadProvider(). Defaults are
+-- ChatGPT's, so a missing provider entry degrades to what was already verified
+-- rather than to nothing. Lifted from the Council project.
+property providerId : "chatgpt"
+property providerLabel : "ChatGPT"
+property providerDomain : "chatgpt.com"
+property providerInputSelectors : "div#prompt-textarea,#prompt-textarea,[contenteditable=\"true\"]"
+property providerSendSelectors : "[data-testid=\"send-button\"],button[aria-label*=\"Skicka\"],button[aria-label*=\"Send\"]"
+property providerAssistantSelectors : "[data-message-author-role=\"assistant\"]"
+property providerMessageIdAttribute : "data-message-id"
+property providerStopSelectors : "button[data-testid=\"stop-button\"],.streaming-animation"
+property providerSendMode : "button"
+property providerVerified : true
+
 property blockPrefix : "BRIDGE:"
 property blockEndMarker : ":END:"
 
@@ -78,80 +92,76 @@ on runBridge()
 	end if
 	
 	set bridgeHome to my parentDirectory(scriptPath)
-
-	-- `osascript /sökväg/Bryggan.applescript` resolves correctly, but a few
-	-- launch paths do not: piping the source through stdin makes `path to me`
-	-- report /usr/bin/osascript, and bridgeHome would become /usr/bin. Bryggan
-	-- now has a fixed home, so fall back to it rather than failing.
+	
 	if not my fileExists(bridgeHome & "/bridge_runner.py") then
 		if my fileExists(defaultBridgeHome & "/bridge_runner.py") then
 			set bridgeHome to defaultBridgeHome
 		end if
 	end if
-
+	
 	set runnerPath to bridgeHome & "/bridge_runner.py"
 	set configReaderPath to bridgeHome & "/bryggan_config.py"
-
+	
 	if not my fileExists(runnerPath) then
 		error "bridge_runner.py saknas bredvid Bryggan: " & runnerPath
 	end if
-
+	
 	if not my fileExists(configReaderPath) then
 		error "bryggan_config.py saknas bredvid Bryggan: " & configReaderPath
 	end if
-
+	
 	my verifyRunner(runnerPath)
-
-	-- No macOS dialogs. Bryggan attaches to ChatGPT and lets ChatGPT ask David
-	-- which project this is about, so he only ever talks to one thing. The answer
-	-- comes back as a set_target job, handled by this controller.
+	
+	my loadProvider(configReaderPath)
+	
 	set restored to my loadTargetState(bridgeHome)
 	set targetId to item 1 of restored
 	set projectRoot to item 2 of restored
 	set handshakePath to item 3 of restored
 	set targetLabel to item 4 of restored
-
+	
 	my pruneOldSessions(runnerPath, bridgeHome)
-
+	
 	my openLogTerminal(bridgeHome)
 	my logStatus(bridgeHome, "START | Bryggan " & bridgeVersion)
 	my logStatus(bridgeHome, "RUNNER | Self-test OK | " & runnerPath)
 	my logStatus(bridgeHome, "HOME | " & bridgeHome)
-
-	-- Attach to whatever chat is configured as the default; a target may move us
-	-- to its own conversation later.
+	my logStatus(bridgeHome, "PROVIDER | " & providerId & " (" & providerLabel & ¬
+		") | verified=" & providerVerified & " | " & providerDomain)
+	
+	if not providerVerified then
+		my logStatus(bridgeHome, ¬
+			"PROVIDER | VARNING: " & providerId & " har aldrig provkorts skarpt. " & ¬
+			"Selektorerna kommer fran Council men ar otestade i Bryggan.")
+	end if
+	
 	set chatDefaults to my readConfig(configReaderPath, {"chat"})
 	set chatItems to my splitText(chatDefaults, "|~|")
-
+	
 	if (count of chatItems) is greater than or equal to 3 then
 		set targetConversationURL to item 1 of chatItems
 		set preferredProjectURLFragment to item 2 of chatItems
 		set preferredConversationFragment to item 3 of chatItems
 	end if
-
-	set targetInfo to my findChatGPTTab()
-	set targetWindowIndex to item 1 of targetInfo
+	
+	set targetInfo to my findChatGPTTab(bridgeHome)
+	set targetWindowId to item 1 of targetInfo
 	set targetTabIndex to item 2 of targetInfo
 	set targetURL to item 3 of targetInfo
-
-	my waitForPromptBox(targetWindowIndex, targetTabIndex)
-	my logStatus(bridgeHome, "CHAT | Connected to " & targetURL)
-
-	-- Ignore a complete BRIDGE block already visible at startup.
-	set lastHandledSignature to my latestBridgeBlockSignature(¬
-		targetWindowIndex, targetTabIndex)
-
-	set handshakeText to my buildBootstrap(¬
-		bridgeHome, configReaderPath, runnerPath, targetURL, targetLabel, targetId)
-
-	my sendChatMessage(¬
-		targetWindowIndex, ¬
+	
+	my waitForPromptBox(targetWindowId, targetTabIndex)
+	my logStatus(bridgeHome, "CHAT | Connected to " & targetURL & " (Fönster-ID: " & targetWindowId & ", Flik: " & targetTabIndex & ")")
+	
+	set lastHandledSignature to my latestBridgeBlockSignature(targetWindowId, targetTabIndex)
+	
+	set handshakeText to my buildBootstrap(bridgeHome, configReaderPath, runnerPath, targetURL, targetLabel, targetId)
+	
+	my sendChatMessage(targetWindowId, ¬
 		targetTabIndex, ¬
 		handshakeText)
-
-	set lastHandledSignature to my latestBridgeBlockSignature(¬
-		targetWindowIndex, targetTabIndex)
-
+	
+	set lastHandledSignature to my latestBridgeBlockSignature(targetWindowId, targetTabIndex)
+	
 	my logStatus(bridgeHome, ¬
 		"HANDSHAKE | Sent; validated signature listener active")
 	
@@ -171,19 +181,17 @@ on runBridge()
 	
 	repeat
 		try
-			if not my targetStillExists(¬
-				targetWindowIndex, targetTabIndex) then
+			if not my targetStillExists(targetWindowId, targetTabIndex, bridgeHome) then
 				
 				my logStatus(bridgeHome, ¬
 					"CHAT | Tab disappeared; searching again")
 				
-				set targetInfo to my waitForChatGPTTab()
-				set targetWindowIndex to item 1 of targetInfo
+				set targetInfo to my waitForChatGPTTab(bridgeHome)
+				set targetWindowId to item 1 of targetInfo
 				set targetTabIndex to item 2 of targetInfo
 				set targetURL to item 3 of targetInfo
 				
-				set lastHandledSignature to my latestBridgeBlockSignature(¬
-					targetWindowIndex, targetTabIndex)
+				set lastHandledSignature to my latestBridgeBlockSignature(targetWindowId, targetTabIndex)
 				
 				set candidateSignature to ""
 				set candidateRequestJSON to ""
@@ -191,11 +199,10 @@ on runBridge()
 				set candidateStableCount to 0
 				
 				my logStatus(bridgeHome, ¬
-					"CHAT | Reattached to " & targetURL)
+					"CHAT | Reattached to " & targetURL & " (Fönster-ID: " & targetWindowId & ", Flik: " & targetTabIndex & ")")
 			end if
 			
-			set probeResult to my latestBridgeJobProbe(¬
-				targetWindowIndex, targetTabIndex)
+			set probeResult to my latestBridgeJobProbe(targetWindowId, targetTabIndex)
 			
 			set blockSignature to item 1 of probeResult
 			set requestJSON to item 2 of probeResult
@@ -209,8 +216,7 @@ on runBridge()
 				if invalidKey is not lastInvalidProbeKey then
 					set lastInvalidProbeKey to invalidKey
 					
-					set invalidArchive to my archiveInvalidProbe(¬
-						bridgeHome, rawBlock, probeError)
+					set invalidArchive to my archiveInvalidProbe(bridgeHome, rawBlock, probeError)
 					
 					my logStatus(bridgeHome, ¬
 						"PROBE_INVALID_JSON | " & probeError & ¬
@@ -244,7 +250,6 @@ on runBridge()
 						candidateStableCount is greater than or equal to ¬
 						stablePollsRequired then
 						
-						-- Mark before execution to prevent duplicate execution.
 						set lastHandledSignature to candidateSignature
 						set jobNumber to jobNumber + 1
 						
@@ -252,50 +257,40 @@ on runBridge()
 							"JOB " & jobNumber & ¬
 							" | Stable validated BRIDGE block")
 						
-						-- set_target is a CONTROLLER action, not a runner action: it
-						-- changes which project the bridge points at, and the runner
-						-- is handed a root per job. Intercepting it here is what lets
-						-- David choose the project by talking to ChatGPT instead of
-						-- clicking a macOS dialog.
-						set requestedAction to my jsonFieldValue(¬
-							candidateRequestJSON, "action")
-
+						set requestedAction to my jsonFieldValue(candidateRequestJSON, "action")
+						
 						if requestedAction is "set_target" then
-							set switchResult to my handleSetTarget(¬
-								candidateRequestJSON, ¬
+							set switchResult to my handleSetTarget(candidateRequestJSON, ¬
 								configReaderPath, ¬
 								bridgeHome)
-
+							
 							set targetId to item 1 of switchResult
 							set projectRoot to item 2 of switchResult
 							set handshakePath to item 3 of switchResult
 							set targetLabel to item 4 of switchResult
 							set chatResultJSON to item 5 of switchResult
-
+							
 							my logStatus(bridgeHome, ¬
 								"TARGET | " & targetId & " | " & projectRoot)
-
+							
 						else if projectRoot is "" then
-							-- No project chosen yet. Refuse rather than guess a root.
 							set chatResultJSON to my noTargetJSON(configReaderPath)
-
+							
 							my logStatus(bridgeHome, ¬
 								"REFUSED | " & requestedAction & " before any target chosen")
-
+							
 						else
-							set executionResult to my executeRequest(¬
-								candidateRequestJSON, ¬
+							set executionResult to my executeRequest(candidateRequestJSON, ¬
 								candidateRawBlock, ¬
 								runnerPath, ¬
 								projectRoot, ¬
 								bridgeHome, ¬
 								jobNumber)
-
+							
 							set resultJSON to item 1 of executionResult
 							set chatResultPath to item 4 of executionResult
-
-							set chatResultJSON to my prepareResultForChat(¬
-								resultJSON, ¬
+							
+							set chatResultJSON to my prepareResultForChat(resultJSON, ¬
 								chatResultPath)
 						end if
 						
@@ -303,20 +298,11 @@ on runBridge()
 							"JOB " & jobNumber & ¬
 							" | Sending BRIDGE_RESULT")
 						
-						my sendChatMessage(¬
-							targetWindowIndex, ¬
+						my sendChatMessage(targetWindowId, ¬
 							targetTabIndex, ¬
 							"BRIDGE_RESULT:" & linefeed & chatResultJSON)
-
-						-- Neutralise whatever block is on screen right now.
-						-- Observed live 2026-07-27: while the DOM settles after
-						-- a send, an OLDER assistant message briefly becomes the
-						-- last turn again, and the probe happily re-fired a
-						-- block that had already been dealt with. Re-marking
-						-- after each send closes that window.
-						set lastHandledSignature to ¬
-							my latestBridgeBlockSignature(¬
-								targetWindowIndex, targetTabIndex)
+						
+						set lastHandledSignature to my latestBridgeBlockSignature(targetWindowId, targetTabIndex)
 						
 						set candidateSignature to ""
 						set candidateRequestJSON to ""
@@ -350,51 +336,133 @@ on runBridge()
 	end repeat
 end runBridge
 
+-- MARK: - Provider selection
+
+on loadProvider(configReaderPath)
+	-- Which chat service to drive. Selectors come from config.json (originally
+	-- lifted from the Council project), so adding a service is an edit there
+	-- rather than a code change.
+	set detail to my readConfig(configReaderPath, {"provider"})
+	set fieldItems to my splitText(detail, "|~|")
+
+	if (count of fieldItems) is less than 14 then
+		error "Kunde inte läsa providerdefinitionen ur config.json."
+	end if
+
+	set providerId to item 1 of fieldItems
+	set providerLabel to item 2 of fieldItems
+	set providerDomain to item 3 of fieldItems
+	set targetConversationURL to item 4 of fieldItems
+	set preferredProjectURLFragment to item 5 of fieldItems
+	set preferredConversationFragment to item 6 of fieldItems
+	set providerInputSelectors to item 7 of fieldItems
+	set providerSendSelectors to item 8 of fieldItems
+	set providerAssistantSelectors to item 9 of fieldItems
+	set providerMessageIdAttribute to item 10 of fieldItems
+	set providerStopSelectors to item 11 of fieldItems
+	set providerSendMode to item 12 of fieldItems
+	set providerVerified to (item 14 of fieldItems is "1")
+
+	try
+		set stablePollsRequired to (item 13 of fieldItems) as integer
+	end try
+
+	if providerInputSelectors is "" then
+		error "Providern " & providerId & " saknar inmatningsselektor i config.json."
+	end if
+
+	if providerDomain is "" then
+		error "Providern " & providerId & " saknar domain i config.json."
+	end if
+end loadProvider
+
+on selectorArrayJS(selectorGroup)
+	-- Turn "a,b,c" into a JS array literal, split on commas that are not inside
+	-- brackets or quotes - ':not(.x, .y)' and '[a="b,c"]' must survive intact.
+	set pythonCode to "import sys, json" & linefeed & ¬
+		"s=sys.argv[1]; out=[]; buf=''; depth=0; q=''" & linefeed & ¬
+		"for ch in s:" & linefeed & ¬
+		"    if q:" & linefeed & ¬
+		"        buf+=ch" & linefeed & ¬
+		"        if ch==q: q=''" & linefeed & ¬
+		"        continue" & linefeed & ¬
+		"    if ch in '\"\\'': q=ch; buf+=ch; continue" & linefeed & ¬
+		"    if ch in '([': depth+=1" & linefeed & ¬
+		"    elif ch in ')]': depth-=1" & linefeed & ¬
+		"    if ch==',' and depth<=0:" & linefeed & ¬
+		"        out.append(buf.strip()); buf=''" & linefeed & ¬
+		"    else: buf+=ch" & linefeed & ¬
+		"out.append(buf.strip())" & linefeed & ¬
+		"print(json.dumps([x for x in out if x]), end='')"
+
+	try
+		return do shell script ¬
+			"/usr/bin/python3 -c " & quoted form of pythonCode & ¬
+			" " & quoted form of selectorGroup
+	on error
+		return "[]"
+	end try
+end selectorArrayJS
+
 -- MARK: - Config access
 
 on readConfig(configReaderPath, argumentList)
 	set commandText to "/usr/bin/python3 " & quoted form of configReaderPath
-
+	
 	repeat with argumentValue in argumentList
 		set commandText to commandText & " " & quoted form of (argumentValue as text)
 	end repeat
-
+	
 	try
-		return do shell script commandText
+		set replyText to do shell script commandText
 	on error errorMessage number errorNumber
 		error "config.json kunde inte läsas (" & errorNumber & "): " & errorMessage
 	end try
+	
+	-- The reader exits 3 and prints CONFIG_ERROR when the JSON will not parse.
+	-- A hand edit that drops a comma used to yield an empty target list and a
+	-- bootstrap prompt with no menu - the bridge looked fine and had nothing to
+	-- offer. Verified on a real edit 2026-07-27.
+	if replyText starts with "CONFIG_ERROR" then
+		set errorItems to my splitText(replyText, "|~|")
+		
+		if (count of errorItems) is greater than or equal to 2 then
+			error "config.json: " & item 2 of errorItems
+		end if
+		
+		error "config.json kunde inte tolkas."
+	end if
+	
+	return replyText
 end readConfig
 
 on generateBrief(configReaderPath, targetId, projectRoot, handoverMode, handoverScope)
-	-- Best effort on purpose. If the brief cannot be produced, that must not
-	-- stop the handover - it runs precisely when things are already awkward.
 	try
 		set briefSpec to my readConfig(configReaderPath, ¬
 			{"brief", targetId, "--root", projectRoot})
 	on error
 		return "(Ingen lägesbild konfigurerad för " & targetId & ".)"
 	end try
-
+	
 	if briefSpec is "" then
 		return "(Ingen lägesbild konfigurerad för " & targetId & ".)"
 	end if
-
+	
 	set briefArguments to my splitText(briefSpec, "|~~|")
 	set commandText to ""
-
+	
 	repeat with argumentValue in briefArguments
 		set commandText to commandText & quoted form of (argumentValue as text) & " "
 	end repeat
-
+	
 	if handoverMode is not "" then
 		set commandText to commandText & "--mode " & quoted form of handoverMode & " "
 	end if
-
+	
 	if handoverScope is not "" then
 		set commandText to commandText & "--scope " & quoted form of handoverScope
 	end if
-
+	
 	try
 		return do shell script commandText
 	on error errorMessage number errorNumber
@@ -405,10 +473,6 @@ end generateBrief
 -- MARK: - Target switching (controller actions)
 
 on jsonFieldValue(jsonText, fieldName)
-	-- One string field out of the canonical request. The JSON was already
-	-- parsed and re-serialised by JSON.stringify in the page, so keys are
-	-- double-quoted with no spare whitespace and this stays honest. Anything
-	-- non-trivial goes to Python rather than being parsed in AppleScript.
 	set pythonCode to "import json,sys" & linefeed & ¬
 		"try:" & linefeed & ¬
 		"    d=json.loads(sys.argv[1])" & linefeed & ¬
@@ -416,7 +480,7 @@ on jsonFieldValue(jsonText, fieldName)
 		"except Exception:" & linefeed & ¬
 		"    v=None" & linefeed & ¬
 		"print('' if v is None else str(v), end='')"
-
+	
 	try
 		return do shell script ¬
 			"/usr/bin/python3 -c " & quoted form of pythonCode & ¬
@@ -428,75 +492,70 @@ on jsonFieldValue(jsonText, fieldName)
 end jsonFieldValue
 
 on handleSetTarget(requestJSON, configReaderPath, bridgeHome)
-	-- Returns {id, root, handshakePath, label, chatResultJSON}.
 	set requestId to my jsonFieldValue(requestJSON, "id")
 	if requestId is "" then set requestId to "set_target"
-
+	
 	set wantedId to my jsonFieldValue(requestJSON, "target")
 	set wantedRoot to my jsonFieldValue(requestJSON, "root")
 	set wantedMode to my jsonFieldValue(requestJSON, "mode")
 	set wantedScope to my jsonFieldValue(requestJSON, "scope")
-
+	
 	if wantedId is "" then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
-			"target saknas. Ange target-id, t.ex. \"messenger\".", ¬
-			my targetMenuText(configReaderPath))}
+			"target saknas. Ange target-id, t.ex. \"messenger\".", my targetMenuText(configReaderPath))}
 	end if
-
+	
 	set detail to ""
-
+	
 	try
 		set detail to my readConfig(configReaderPath, {"target", wantedId})
 	end try
-
+	
 	if detail is "" then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
-			"okänt target: " & wantedId, ¬
-			my targetMenuText(configReaderPath))}
+			"okänt target: " & wantedId, my targetMenuText(configReaderPath))}
 	end if
-
+	
 	set detailItems to my splitText(detail, "|~|")
-
+	
 	if (count of detailItems) is less than 9 then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
 			"ofullständig targetdefinition för " & wantedId, "")}
 	end if
-
+	
 	set chosenLabel to item 2 of detailItems
 	set chosenRoot to item 3 of detailItems
 	set chosenHandshake to item 4 of detailItems
 	set modesText to item 5 of detailItems
 	set askRoot to (item 6 of detailItems is "1")
-
+	
 	if wantedRoot is not "" then set chosenRoot to wantedRoot
-
+	
 	if askRoot and wantedRoot is "" then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
 			"det här läget kräver en katalog. Fråga David vilken, och skicka " & ¬
 			"om med \"root\":\"/absolut/sokvag\".", "")}
 	end if
-
+	
 	set verdict to my readConfig(configReaderPath, {"check-root", chosenRoot})
-
+	
 	if verdict does not start with "OK" then
 		return {"", "", "", "", my controlErrorJSON(requestId, verdict, "")}
 	end if
-
-	-- A target may live in its own ChatGPT conversation; from here on the tab
-	-- matcher should recognise it.
+	
 	set targetConversationURL to item 7 of detailItems
 	set preferredProjectURLFragment to item 8 of detailItems
 	set preferredConversationFragment to item 9 of detailItems
-
+	
 	if modesText is not "" and wantedMode is "" then
 		set wantedMode to item 1 of my splitText(modesText, ",")
 	end if
-
+	
 	set briefText to my generateBrief(configReaderPath, wantedId, ¬
 		chosenRoot, wantedMode, wantedScope)
-
+	
 	set profileText to ""
-
+	
 	if my fileExists(chosenHandshake) then
 		set profileText to my readUTF8File(chosenHandshake)
 		set profileText to my replaceText("{{PROTOCOL}}", "", profileText)
@@ -510,7 +569,7 @@ on handleSetTarget(requestJSON, configReaderPath, bridgeHome)
 	else
 		set profileText to briefText
 	end if
-
+	
 	set resultJSON to "{" & ¬
 		"\"schema_version\":1," & ¬
 		"\"id\":\"" & my jsonEscape(requestId) & "\"," & ¬
@@ -526,42 +585,35 @@ on handleSetTarget(requestJSON, configReaderPath, bridgeHome)
 		"}," & ¬
 		"\"error\":null" & ¬
 		"}"
-
+	
 	my saveTargetState(bridgeHome, wantedId, chosenRoot, chosenHandshake, chosenLabel)
-
+	
 	return {wantedId, chosenRoot, chosenHandshake, chosenLabel, resultJSON}
 end handleSetTarget
 
 on saveTargetState(bridgeHome, targetId, projectRoot, handshakePath, targetLabel)
-	-- The chosen target used to live only in an AppleScript variable, so a
-	-- restart or a crash silently lost it while ChatGPT still believed a project
-	-- was selected - it then sent work jobs that were refused for no reason it
-	-- could see. Persisting it means a restart resumes instead of confusing
-	-- everyone.
 	set statePath to bridgeHome & "/.bridge/state.json"
-
+	
 	set stateJSON to "{" & ¬
 		"\"target\":\"" & my jsonEscape(targetId) & "\"," & ¬
 		"\"root\":\"" & my jsonEscape(projectRoot) & "\"," & ¬
 		"\"handshake\":\"" & my jsonEscape(handshakePath) & "\"," & ¬
 		"\"label\":\"" & my jsonEscape(targetLabel) & "\"" & ¬
 		"}"
-
+	
 	try
 		do shell script "/bin/mkdir -p " & ¬
 			quoted form of (bridgeHome & "/.bridge")
-
+		
 		my writeUTF8FileAtomic(statePath, stateJSON & linefeed)
 	end try
 end saveTargetState
 
 on loadTargetState(bridgeHome)
-	-- Returns {id, root, handshakePath, label}; empty strings when there is
-	-- nothing usable to restore.
 	set statePath to bridgeHome & "/.bridge/state.json"
-
+	
 	if not my fileExists(statePath) then return {"", "", "", ""}
-
+	
 	set readerCode to "import json,sys" & linefeed & ¬
 		"try:" & linefeed & ¬
 		"    d=json.load(open(sys.argv[1],encoding='utf-8'))" & linefeed & ¬
@@ -572,19 +624,19 @@ on loadTargetState(bridgeHome)
 		"if not os.path.isdir(root): d={}" & linefeed & ¬
 		"print('|~|'.join([str(d.get('target') or ''),str(d.get('root') or '')," & ¬
 		"str(d.get('handshake') or ''),str(d.get('label') or '')]), end='')"
-
+	
 	try
 		set stateText to do shell script ¬
 			"/usr/bin/python3 -c " & quoted form of readerCode & ¬
 			" " & quoted form of statePath
-
+		
 		set stateItems to my splitText(stateText, "|~|")
-
+		
 		if (count of stateItems) is greater than or equal to 4 then
 			return stateItems
 		end if
 	end try
-
+	
 	return {"", "", "", ""}
 end loadTargetState
 
@@ -594,28 +646,27 @@ on targetMenuText(configReaderPath)
 	on error
 		return ""
 	end try
-
+	
 	set menuText to ""
 	set counter to 0
-
+	
 	repeat with recordText in my splitText(listing, "|~~|")
 		set fieldItems to my splitText(recordText as text, "|~|")
-
+		
 		if (count of fieldItems) is greater than or equal to 2 then
 			set counter to counter + 1
 			set menuText to menuText & counter & ". " & ¬
 				(item 2 of fieldItems) & "  [" & (item 1 of fieldItems) & "]" & linefeed
 		end if
 	end repeat
-
+	
 	return menuText
 end targetMenuText
 
 on noTargetJSON(configReaderPath)
 	return my controlErrorJSON("no-target", ¬
 		"Inget projekt är valt än, så inga filoperationer är tillåtna. " & ¬
-		"Fråga David vilket projekt det gäller och kör set_target först.", ¬
-		my targetMenuText(configReaderPath))
+		"Fråga David vilket projekt det gäller och kör set_target först.", my targetMenuText(configReaderPath))
 end noTargetJSON
 
 on controlErrorJSON(requestId, messageText, menuText)
@@ -635,11 +686,8 @@ on controlErrorJSON(requestId, messageText, menuText)
 end controlErrorJSON
 
 on buildBootstrap(bridgeHome, configReaderPath, runnerPath, targetURL, restoredLabel, restoredId)
-	-- The opening message. It does NOT pick a project - it hands ChatGPT the
-	-- menu and tells it to ask David. That is the whole point of the redesign:
-	-- one conversation partner, no macOS dialogs.
 	set templatePath to bridgeHome & "/profiles/_bootstrap.md"
-
+	
 	if my fileExists(templatePath) then
 		set templateText to my readUTF8File(templatePath)
 	else
@@ -649,41 +697,37 @@ on buildBootstrap(bridgeHome, configReaderPath, runnerPath, targetURL, restoredL
 			"{\"schema_version\":1,\"id\":\"valj\",\"action\":\"set_target\",\"target\":\"<id>\"}" & linefeed & ¬
 			":END:" & linefeed & linefeed & "{{TARGETS}}"
 	end if
-
+	
 	set protocolPath to bridgeHome & "/profiles/_protocol.md"
 	set protocolText to ""
-
+	
 	if my fileExists(protocolPath) then
 		set protocolText to my readUTF8File(protocolPath)
 	end if
-
+	
 	set resumeText to ""
-
+	
 	if restoredId is not "" then
 		set resumeText to "Senast valda projekt var **" & restoredLabel & ¬
 			"** [" & restoredId & "] och det är fortfarande aktivt." & linefeed & ¬
 			"Fråga David om han vill fortsätta där eller byta till något annat." & ¬
 			linefeed
 	end if
-
+	
 	set templateText to my replaceText("{{RESUME}}", resumeText, templateText)
-	set templateText to my replaceText("{{TARGETS}}", ¬
-		my targetMenuText(configReaderPath), templateText)
+	set templateText to my replaceText("{{TARGETS}}", my targetMenuText(configReaderPath), templateText)
 	set templateText to my replaceText("{{PROTOCOL}}", protocolText, templateText)
 	set templateText to my replaceText("{{BRIDGE_HOME}}", bridgeHome, templateText)
 	set templateText to my replaceText("{{RUNNER_PATH}}", runnerPath, templateText)
 	set templateText to my replaceText("{{TARGET_URL}}", targetURL, templateText)
 	set templateText to my replaceText("{{VERSION}}", bridgeVersion, templateText)
-
+	
 	return templateText
 end buildBootstrap
-
--- MARK: - Handshake
 
 -- MARK: - Retention
 
 on pruneOldSessions(runnerPath, bridgeHome)
-	-- Best effort: a failed prune must never stop a handover.
 	try
 		do shell script ¬
 			"/usr/bin/python3 " & quoted form of runnerPath & ¬
@@ -694,23 +738,27 @@ end pruneOldSessions
 
 -- MARK: - Validated Safari probe
 
-on latestBridgeJobProbe(targetWindowIndex, targetTabIndex)
-	-- The block is extracted BETWEEN the markers rather than by requiring the
-	-- text to start and end with them. Verified live 2026-07-27: ChatGPT appends
-	-- its own UI text to innerText - a collapsed long message reads as
-	-- "...\nVisa mer", and a code block can carry a "Copy" label. A strict
-	-- endsWith(':END:') rejected a perfectly good request as invalid JSON. That
-	-- was fail-closed, so nothing unsafe ran, but it also meant the bridge
-	-- silently refused to work on long requests.
+on latestBridgeJobProbe(targetWindowId, targetTabIndex)
+	-- Provider-generic. Two things differ between services:
+	--
+	-- 1. The assistant-message container. ChatGPT has
+	--    [data-message-author-role="assistant"], Claude .font-claude-response,
+	--    Qwen .qwen-chat-message-assistant, and so on. The selectors come from
+	--    config.json and are tried in order until one matches.
+	-- 2. A stable message id for the dedupe signature. ChatGPT exposes
+	--    data-message-id; most others expose nothing, so the signature falls back
+	--    to the turn INDEX plus the content hash. That is weaker - virtualising a
+	--    long conversation can shift indices - but the hash still distinguishes
+	--    different requests, and the controller re-marks the visible block after
+	--    every send.
+	--
+	-- What does NOT vary is the requirement that the block be rendered as
+	-- pre>code with both markers present. A service that reformats fenced code
+	-- cannot be driven at all, which is why every provider except ChatGPT is
+	-- flagged verified:false until it has actually been round-tripped.
 	try
 		set javascriptText to ¬
 			"(() => {" & ¬
-			" const visible=e=>{" & ¬
-			"  if(!e)return false;" & ¬
-			"  const s=getComputedStyle(e);" & ¬
-			"  const r=e.getBoundingClientRect();" & ¬
-			"  return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0;" & ¬
-			" };" & ¬
 			" const toB64=s=>{" & ¬
 			"  const bytes=new TextEncoder().encode(s);" & ¬
 			"  let bin='';" & ¬
@@ -719,10 +767,19 @@ on latestBridgeJobProbe(targetWindowIndex, targetTabIndex)
 			"  }" & ¬
 			"  return btoa(bin);" & ¬
 			" };" & ¬
-			" const turns=[...document.querySelectorAll('[data-message-author-role]')];" & ¬
+			" const vis=e=>{" & ¬
+			"  if(!e)return false;" & ¬
+			"  const s=getComputedStyle(e);" & ¬
+			"  const r=e.getBoundingClientRect();" & ¬
+			"  return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0;" & ¬
+			" };" & ¬
+			" let turns=[];" & ¬
+			" for(const s of " & my selectorArrayJS(providerAssistantSelectors) & "){" & ¬
+			"  turns=[...document.querySelectorAll(s)];" & ¬
+			"  if(turns.length)break;" & ¬
+			" }" & ¬
 			" if(!turns.length)return '';" & ¬
 			" const msg=turns[turns.length-1];" & ¬
-			" if(msg.getAttribute('data-message-author-role')!=='assistant')return '';" & ¬
 			" const blocks=[...msg.querySelectorAll('pre code')];" & ¬
 			" if(!blocks.length)return '';" & ¬
 			" const blockIndex=blocks.length-1;" & ¬
@@ -746,23 +803,23 @@ on latestBridgeJobProbe(targetWindowIndex, targetTabIndex)
 			"  hash^=canonical.charCodeAt(i);" & ¬
 			"  hash=Math.imul(hash,16777619);" & ¬
 			" }" & ¬
-			" const holder=msg.closest('[data-message-id]')||msg;" & ¬
-			" const messageId=holder.getAttribute('data-message-id')" & ¬
-			"  ||msg.getAttribute('data-message-id')" & ¬
-			"  ||String(turns.indexOf(msg));" & ¬
+			" const idAttr=" & my javascriptStringLiteral(providerMessageIdAttribute) & ";" & ¬
+			" let messageId='';" & ¬
+			" if(idAttr){" & ¬
+			"  const holder=msg.closest('['+idAttr+']')||msg;" & ¬
+			"  messageId=holder.getAttribute(idAttr)||'';" & ¬
+			" }" & ¬
+			" if(!messageId)messageId='t'+(turns.length-1);" & ¬
 			" const signature=messageId+':'+blockIndex+':'+canonical.length+':'+(hash>>>0).toString(16);" & ¬
-			" const stopSelectors=[" & ¬
-			"  'button[data-testid=\"stop-button\"]'," & ¬
-			"  'button[aria-label*=\"Stop generating\"]'," & ¬
-			"  'button[aria-label*=\"Avbryt generering\"]'," & ¬
-			"  'button[aria-label=\"Stop\"]'" & ¬
-			" ];" & ¬
-			" const generating=[...document.querySelectorAll(stopSelectors.join(','))].some(visible);" & ¬
+			" const stopSel=" & my selectorArrayJS(providerStopSelectors) & ";" & ¬
+			" let generating=false;" & ¬
+			" if(stopSel.length){" & ¬
+			"  generating=[...document.querySelectorAll(stopSel.join(','))].some(vis);" & ¬
+			" }" & ¬
 			" return encodeURIComponent(signature)+'|'+(generating?'1':'0')+'|'+toB64(canonical)+'|'+toB64(text);" & ¬
 			"})()"
 		
-		set probeText to my runJavaScript(¬
-			targetWindowIndex, targetTabIndex, javascriptText)
+		set probeText to my runJavaScript(targetWindowId, targetTabIndex, javascriptText)
 		
 		if probeText is "" then
 			return {"", "", "", false, ""}
@@ -804,19 +861,15 @@ on latestBridgeJobProbe(targetWindowIndex, targetTabIndex)
 	end try
 end latestBridgeJobProbe
 
-on latestBridgeBlockSignature(targetWindowIndex, targetTabIndex)
-	set probeResult to my latestBridgeJobProbe(¬
-		targetWindowIndex, targetTabIndex)
-	
+on latestBridgeBlockSignature(targetWindowId, targetTabIndex)
+	set probeResult to my latestBridgeJobProbe(targetWindowId, targetTabIndex)
 	return item 1 of probeResult
 end latestBridgeBlockSignature
 
 on decodeURIComponent(encodedText)
 	if encodedText is "" then return ""
-	
 	set pythonCode to ¬
 		"import sys, urllib.parse; print(urllib.parse.unquote(sys.argv[1]), end='')"
-	
 	return do shell script ¬
 		"/usr/bin/python3 -c " & quoted form of pythonCode & ¬
 		" " & quoted form of encodedText
@@ -824,28 +877,22 @@ end decodeURIComponent
 
 on decodeBase64UTF8(encodedText)
 	if encodedText is "" then return ""
-	
 	set nonce to (random number from 100000 to 999999) as text
 	set encodedPath to "/tmp/bryggan-b64-" & nonce & ".txt"
 	set decodedPath to "/tmp/bryggan-b64-" & nonce & ".bin"
 	
 	try
 		my writeUTF8FileAtomic(encodedPath, encodedText)
-		
 		do shell script ¬
 			"/usr/bin/base64 -D -i " & quoted form of encodedPath & ¬
 			" -o " & quoted form of decodedPath
-		
 		set decodedText to my readUTF8File(decodedPath)
-		
 		my deleteFileIfExists(encodedPath)
 		my deleteFileIfExists(decodedPath)
-		
 		return decodedText
 	on error errorMessage number errorNumber
 		my deleteFileIfExists(encodedPath)
 		my deleteFileIfExists(decodedPath)
-		
 		error errorMessage number errorNumber
 	end try
 end decodeBase64UTF8
@@ -853,9 +900,7 @@ end decodeBase64UTF8
 -- MARK: - Runner transport and auditing
 
 on executeRequest(requestJSON, rawBlock, runnerPath, projectRoot, bridgeHome, jobNumber)
-	set transportInfo to my createTransportDirectory(¬
-		bridgeHome, jobNumber)
-	
+	set transportInfo to my createTransportDirectory(bridgeHome, jobNumber)
 	set transportAbsolutePath to item 1 of transportInfo
 	set transportRelativePath to item 2 of transportInfo
 	
@@ -865,18 +910,14 @@ on executeRequest(requestJSON, rawBlock, runnerPath, projectRoot, bridgeHome, jo
 	set chatResultPath to transportAbsolutePath & "/chat-result.json"
 	set runnerStdoutPath to transportAbsolutePath & "/runner-stdout.txt"
 	set runnerStderrPath to transportAbsolutePath & "/runner-stderr.txt"
-
+	
 	my writeUTF8FileAtomic(rawBlockPath, rawBlock)
 	my writeUTF8FileAtomic(requestPath, requestJSON & linefeed)
-
+	
 	my logStatus(bridgeHome, ¬
 		"JOB " & jobNumber & ¬
 		" | Session at " & transportRelativePath)
-
-	-- --session-dir makes the runner write its audit trail here instead of
-	-- creating a second one under .bridge/sessions. There used to be two
-	-- directories per job with overlapping contents; now there is one.
-	-- --chat-result-file makes the runner produce the chat-sized copy too.
+	
 	set runnerCommand to ¬
 		"/usr/bin/python3 " & quoted form of runnerPath & ¬
 		" --project-root " & quoted form of projectRoot & ¬
@@ -893,32 +934,26 @@ on executeRequest(requestJSON, rawBlock, runnerPath, projectRoot, bridgeHome, jo
 		do shell script runnerCommand
 	on error errorMessage number errorNumber
 		if not my fileExists(resultPath) then
-			set fallbackJSON to my errorJSON(¬
-				"RunnerTransportError", ¬
+			set fallbackJSON to my errorJSON("RunnerTransportError", ¬
 				errorNumber, ¬
 				errorMessage)
-			
 			my writeUTF8FileAtomic(resultPath, fallbackJSON & linefeed)
 		end if
 	end try
 	
 	if not my fileExists(resultPath) then
-		set fallbackJSON to my errorJSON(¬
-			"RunnerTransportError", ¬
+		set fallbackJSON to my errorJSON("RunnerTransportError", ¬
 			1, ¬
 			"Runnern skapade ingen resultatfil.")
-		
 		my writeUTF8FileAtomic(resultPath, fallbackJSON & linefeed)
 	end if
 	
 	set resultJSON to my readUTF8File(resultPath)
 	
 	if resultJSON is "" then
-		set resultJSON to my errorJSON(¬
-			"RunnerTransportError", ¬
+		set resultJSON to my errorJSON("RunnerTransportError", ¬
 			1, ¬
 			"Runnerns resultatfil var tom.")
-		
 		my writeUTF8FileAtomic(resultPath, resultJSON & linefeed)
 	end if
 	
@@ -930,43 +965,26 @@ on executeRequest(requestJSON, rawBlock, runnerPath, projectRoot, bridgeHome, jo
 end executeRequest
 
 on createTransportDirectory(auditRoot, jobNumber)
-	set timestampText to do shell script ¬
-		"/bin/date '+%Y%m%d-%H%M%S'"
-	
+	set timestampText to do shell script "/bin/date '+%Y%m%d-%H%M%S'"
 	set nonce to (random number from 100000 to 999999) as text
+	set directoryName to timestampText & "-job-" & jobNumber & "-" & nonce
 	
-	set directoryName to ¬
-		timestampText & "-job-" & jobNumber & "-" & nonce
-	
-	-- .bridge/sessions, not .bridge/transport: one audit spine, so that
-	-- bridge_runner.py --prune-days can actually retire old jobs.
 	set relativePath to ".bridge/sessions/" & directoryName
 	set absolutePath to auditRoot & "/" & relativePath
 	
 	do shell script "/bin/mkdir -p " & quoted form of absolutePath
-	
 	return {absolutePath, relativePath}
 end createTransportDirectory
 
 on archiveInvalidProbe(auditRoot, rawBlock, probeError)
-	set timestampText to do shell script ¬
-		"/bin/date '+%Y%m%d-%H%M%S'"
-	
+	set timestampText to do shell script "/bin/date '+%Y%m%d-%H%M%S'"
 	set nonce to (random number from 100000 to 999999) as text
-	
-	set relativePath to ¬
-		".bridge/sessions/" & timestampText & ¬
-		"-invalid-" & nonce
-	
+	set relativePath to ".bridge/sessions/" & timestampText & "-invalid-" & nonce
 	set absolutePath to auditRoot & "/" & relativePath
 	
 	do shell script "/bin/mkdir -p " & quoted form of absolutePath
-	
-	my writeUTF8FileAtomic(¬
-		absolutePath & "/assistant-block.txt", rawBlock)
-	
-	my writeUTF8FileAtomic(¬
-		absolutePath & "/parse-error.txt", probeError & linefeed)
+	my writeUTF8FileAtomic(absolutePath & "/assistant-block.txt", rawBlock)
+	my writeUTF8FileAtomic(absolutePath & "/parse-error.txt", probeError & linefeed)
 	
 	return relativePath
 end archiveInvalidProbe
@@ -974,51 +992,29 @@ end archiveInvalidProbe
 -- MARK: - Large-result compaction
 
 on collapseJSONWhitespace(jsonText)
-	-- Last-resort de-indenter for the fallback path. Removes the newline+spaces
-	-- runs that ProseMirror would turn into non-breaking spaces. Deliberately
-	-- naive: it does not parse, so a string value containing a newline followed
-	-- by spaces would also be collapsed. Acceptable here because the runner's
-	-- own compact copy is what is normally used; this only runs when that file
-	-- is missing, where posting unparseable JSON is the worse outcome.
 	set valueText to jsonText as text
-
+	
 	repeat 6 times
 		set valueText to my replaceText(linefeed & "  ", linefeed, valueText)
 		set valueText to my replaceText(return & "  ", return, valueText)
 	end repeat
-
+	
 	set valueText to my replaceText(linefeed, "", valueText)
 	set valueText to my replaceText(return, "", valueText)
-
+	
 	return valueText
 end collapseJSONWhitespace
 
 on prepareResultForChat(resultJSON, chatResultPath)
-	-- The runner produces the chat copy itself (--chat-result-file). This used
-	-- to assemble a 60-line Python program as an AppleScript string literal and
-	-- write it to disk on every oversized result, which is exactly the
-	-- generate-code-through-a-string-parser pattern Bryggan exists to avoid.
-	--
-	-- The runner's copy is used ALWAYS, not only when the result is large.
-	-- Verified live 2026-07-27: result.json is pretty-printed for human reading,
-	-- and pretty-printed JSON does not survive ChatGPT's composer - ProseMirror
-	-- converts each run of indentation spaces into U+00A0, and JSON.parse then
-	-- fails with "Unrecognized token ' '". The runner's copy is compact, so
-	-- there are no consecutive spaces to convert.
 	if my fileExists(chatResultPath) then
 		set compactJSON to my readUTF8File(chatResultPath)
-
 		if compactJSON is not "" then return compactJSON
 	end if
-
-	-- Fallback: no chat copy on disk. Strip the indentation ourselves rather
-	-- than posting something the receiver cannot parse.
-	if (length of resultJSON) is less than or equal to ¬
-		maxChatResultCharacters then
-
+	
+	if (length of resultJSON) is less than or equal to maxChatResultCharacters then
 		return my collapseJSONWhitespace(resultJSON)
 	end if
-
+	
 	return "{" & ¬
 		"\"schema_version\":1," & ¬
 		"\"status\":\"transport_truncated\"," & ¬
@@ -1035,14 +1031,16 @@ end prepareResultForChat
 
 -- MARK: - Safari tab handling
 
-on findChatGPTTab()
+on findChatGPTTab(bridgeHome)
+	my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Söker efter Safari-flik...")
 	tell application "Safari"
 		activate
 		
 		if (count of windows) is 0 then
+			my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Inga fönster hittades. Skapar nytt.")
 			make new document with properties {URL:targetConversationURL}
 			delay 1
-			return {1, 1, targetConversationURL}
+			return {id of front window, 1, targetConversationURL}
 		end if
 		
 		-- Prefer the exact conversation.
@@ -1054,17 +1052,14 @@ on findChatGPTTab()
 					set safariTab to tab tabNumber of safariWindow
 					set candidateURL to URL of safariTab
 					
-					if candidateURL is not missing value and ¬
-						preferredConversationFragment is not "" then
+					if candidateURL is not missing value and preferredConversationFragment is not "" then
 						set candidateText to candidateURL as text
-
-						-- Guard on chatgpt.com too: an empty fragment would
-						-- otherwise match literally any tab, because in
-						-- AppleScript every string contains "".
-						if candidateText contains "chatgpt.com" and ¬
-							candidateText contains preferredConversationFragment then
+						
+						if candidateText contains "chatgpt.com" and candidateText contains preferredConversationFragment then
 							set current tab of safariWindow to safariTab
-							return {windowNumber, tabNumber, candidateText}
+							set wId to id of safariWindow
+							my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Hittade exakt konversation i fönster-ID " & wId & ", flik-index " & tabNumber)
+							return {wId, tabNumber, candidateText}
 						end if
 					end if
 				end try
@@ -1082,29 +1077,76 @@ on findChatGPTTab()
 					
 					if my isPreferredChatURL(candidateURL) then
 						set current tab of safariWindow to safariTab
-						return {windowNumber, tabNumber, candidateURL as text}
+						set wId to id of safariWindow
+						my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Hittade projekt-matchande flik i fönster-ID " & wId & ", flik-index " & tabNumber)
+						return {wId, tabNumber, candidateURL as text}
 					end if
 				end try
 			end repeat
 		end repeat
 		
-		-- Open the configured conversation.
+		my logStatus(bridgeHome, "DEBUG | findChatGPTTab | Hittade ingen passande flik, skapar ny.")
+		
+		-- Nothing usable is open. Create ONE tab and wait for it to load.
+		--
+		-- This used to create a tab and return immediately. A fresh tab reports
+		-- about:blank until it loads, so the next call did not recognise it and
+		-- made another one - tabs forever. Worse when the target URL cannot load
+		-- at all: the configured project conversation had become inaccessible to
+		-- the logged-in account ("Du har inte åtkomst till det här projektet"),
+		-- so the URL never matched and the loop never terminated.
+		--
+		-- So: wait for a real URL, and if it never becomes usable, say so
+		-- instead of spawning another tab.
+		set openURL to targetConversationURL
+		
+		if openURL is "" then set openURL to "https://" & providerDomain & "/"
+		
+		my logStatus(bridgeHome, ¬
+			"DEBUG | findChatGPTTab | Inget anvandbart oppet. Skapar EN flik: " & openURL)
+		
+		-- Already inside the handler's tell application "Safari" block.
 		set safariWindow to front window
-		
+
 		tell safariWindow
-			set newTab to make new tab at end of tabs with properties {URL:targetConversationURL}
+			set newTab to make new tab at end of tabs with properties {URL:openURL}
 			set current tab to newTab
-			set newTabIndex to count of tabs
 		end tell
-		
-		return {1, newTabIndex, targetConversationURL}
+
+		set createdWindowId to id of safariWindow
+		set createdTabIndex to count of tabs of safariWindow
+		set waitedSeconds to 0
+
+		repeat
+			delay 0.5
+			set waitedSeconds to waitedSeconds + 0.5
+			set loadedAddress to ""
+
+			try
+				set loadedAddress to (URL of tab createdTabIndex of window id createdWindowId) as text
+			end try
+
+			if loadedAddress contains providerDomain then
+				my logStatus(bridgeHome, ¬
+					"DEBUG | findChatGPTTab | Ny flik laddad: " & loadedAddress)
+
+				return {createdWindowId, createdTabIndex, loadedAddress}
+			end if
+
+			if waitedSeconds > 25 then
+				error "Fliken laddade inte inom 25 sekunder. URL blev: " & loadedAddress & ¬
+					"  Om conversation_url pekar pa en pinnad projektkonversation: " & ¬
+					"kontrollera inloggningen, eller tom conversation_url och " & ¬
+					"fragmenten i config.json."
+			end if
+		end repeat
 	end tell
 end findChatGPTTab
 
-on waitForChatGPTTab()
+on waitForChatGPTTab(bridgeHome)
 	repeat
 		try
-			return my findChatGPTTab()
+			return my findChatGPTTab(bridgeHome)
 		on error
 			delay 1
 		end try
@@ -1112,113 +1154,128 @@ on waitForChatGPTTab()
 end waitForChatGPTTab
 
 on isPreferredChatURL(candidateURL)
+	-- An EMPTY fragment means "no requirement", not "matches everything".
+	--
+	-- This was the root cause of the runaway tab creation. The old code was
+	--   (urlText contains providerDomain) and (urlText contains fragment)
+	-- on the assumption that every string contains the empty string. In
+	-- AppleScript it does NOT: `"abc" contains ""` is false. So once the pinned
+	-- project conversation was cleared out of config.json, nothing ever matched,
+	-- every call fell through to the create branch, and Bryggan opened a tab
+	-- each time. Verified 2026-07-27.
 	if candidateURL is missing value then return false
 	
 	set urlText to candidateURL as text
 	
-	return (urlText contains "chatgpt.com") and ¬
-		(urlText contains preferredProjectURLFragment)
+	if urlText does not contain providerDomain then return false
+	
+	if preferredProjectURLFragment is "" then return true
+	
+	return urlText contains preferredProjectURLFragment
 end isPreferredChatURL
 
-on targetStillExists(targetWindowIndex, targetTabIndex)
+on targetStillExists(targetWindowId, targetTabIndex, bridgeHome)
 	try
 		tell application "Safari"
-			if targetWindowIndex is less than 1 or ¬
-				targetWindowIndex is greater than count of windows then
+			if not (exists window id targetWindowId) then
+				my logStatus(bridgeHome, "DEBUG | targetStillExists | Fönster-ID " & targetWindowId & " existerar inte längre.")
 				return false
 			end if
 			
-			set safariWindow to window targetWindowIndex
+			set safariWindow to window id targetWindowId
+			set tabCount to count of tabs of safariWindow
 			
-			if targetTabIndex is less than 1 or ¬
-				targetTabIndex is greater than count of tabs of safariWindow then
+			if targetTabIndex is less than 1 or targetTabIndex is greater than tabCount then
+				my logStatus(bridgeHome, "DEBUG | targetStillExists | Flik-index " & targetTabIndex & " är ogiltigt (fönstret har " & tabCount & " flikar).")
 				return false
 			end if
 			
 			set candidateURL to URL of tab targetTabIndex of safariWindow
 		end tell
 		
-		return my isPreferredChatURL(candidateURL)
-	on error
+		if candidateURL is missing value then
+			my logStatus(bridgeHome, "DEBUG | targetStillExists | Fliken har ingen URL (missing value).")
+			return false
+		end if
+		
+		set urlText to candidateURL as text
+		
+		if not (urlText contains "chatgpt.com") then
+			my logStatus(bridgeHome, "DEBUG | targetStillExists | URL matchar inte chatgpt.com: " & urlText)
+			return false
+		end if
+		
+		if preferredProjectURLFragment is not "" and (urlText does not contain preferredProjectURLFragment) then
+			my logStatus(bridgeHome, "DEBUG | targetStillExists | URL saknar fragment '" & preferredProjectURLFragment & "': " & urlText)
+			return false
+		end if
+		
+		return true
+	on error errorMessage number errorNumber
+		my logStatus(bridgeHome, "DEBUG | targetStillExists | Krasch i AppleScript (" & errorNumber & "): " & errorMessage)
 		return false
 	end try
 end targetStillExists
 
-on runJavaScript(targetWindowIndex, targetTabIndex, javascriptText)
+on runJavaScript(targetWindowId, targetTabIndex, javascriptText)
 	tell application "Safari"
-		if targetWindowIndex is less than 1 or ¬
-			targetWindowIndex is greater than count of windows then
-			error "Safari-fönstret finns inte längre."
+		if not (exists window id targetWindowId) then
+			error "Safari-fönstret (ID " & targetWindowId & ") finns inte längre."
 		end if
 		
-		set safariWindow to window targetWindowIndex
+		set safariWindow to window id targetWindowId
 		
-		if targetTabIndex is less than 1 or ¬
-			targetTabIndex is greater than count of tabs of safariWindow then
-			error "Safari-fliken finns inte längre."
+		if targetTabIndex is less than 1 or targetTabIndex is greater than (count of tabs of safariWindow) then
+			error "Safari-fliken (Index " & targetTabIndex & ") saknas i fönstret."
 		end if
 		
-		return do JavaScript javascriptText in ¬
-			tab targetTabIndex of safariWindow
+		return do JavaScript javascriptText in tab targetTabIndex of safariWindow
 	end tell
 end runJavaScript
 
 -- MARK: - ChatGPT composer
 
 on composerPickerJS()
-	-- Verified against live ChatGPT 2026-07-27: the page contains TWO elements
-	-- answering to prompt-textarea.
+	-- Verified live 2026-07-27 against ChatGPT: the page contains TWO elements
+	-- answering to prompt-textarea - a visible div.ProseMirror and a HIDDEN
+	-- fallback textarea. querySelector returns the first match in DOCUMENT
+	-- order, not selector order, so it picked the hidden one: text went into an
+	-- invisible element, the editor never saw it, the send button never
+	-- rendered, and the controller waited forever.
 	--
-	--   <div  id="prompt-textarea" class="ProseMirror" contenteditable>  visible
-	--   <textarea name="prompt-textarea" class="...fallbackTextarea">    HIDDEN
-	--
-	-- The old selector was '#prompt-textarea, textarea, [contenteditable="true"]'
-	-- passed to querySelector, which returns the first match in DOCUMENT order,
-	-- not selector order - so it picked the hidden fallback textarea. Text went
-	-- into an invisible element, ProseMirror never saw it, the send button never
-	-- rendered, and the controller waited forever. ask_llm.py already avoids
-	-- this: it lists only '#prompt-textarea' and picks in selector order.
-	--
-	-- So: try candidates in priority order, and require the element to be
-	-- visible. Returns null rather than something unusable.
-	return "const pickComposer=()=>{" & ¬
-		" const vis=e=>{" & ¬
-		"  if(!e)return false;" & ¬
-		"  const s=getComputedStyle(e),r=e.getBoundingClientRect();" & ¬
-		"  return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0;" & ¬
-		" };" & ¬
-		" const sels=['div#prompt-textarea','#prompt-textarea'," & ¬
-		"  '[contenteditable=\"true\"]','textarea'];" & ¬
-		" for(const s of sels){" & ¬
-		"  for(const e of document.querySelectorAll(s)){" & ¬
-		"   if(vis(e))return e;" & ¬
-		"  }" & ¬
+	-- So: candidates in the order config.json lists them, visible only.
+	-- Each picker carries its OWN visibility helper under a distinct name.
+	-- A shared `const vis` broke both ways: call sites that used only the send
+	-- picker got "vis is not defined", and call sites that used both got a
+	-- duplicate-declaration SyntaxError.
+	return "const visC=e=>{" & ¬
+		" if(!e)return false;" & ¬
+		" const s=getComputedStyle(e),r=e.getBoundingClientRect();" & ¬
+		" return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0;" & ¬
+		"};" & ¬
+		"const pickComposer=()=>{" & ¬
+		" for(const s of " & my selectorArrayJS(providerInputSelectors) & "){" & ¬
+		"  for(const e of document.querySelectorAll(s)){if(visC(e))return e;}" & ¬
 		" }" & ¬
 		" return null;" & ¬
 		"};"
 end composerPickerJS
 
 on sendButtonPickerJS()
-	-- data-testid is language-independent; this account's UI is sv-SE, so the
-	-- aria-label fallbacks must cover Swedish too. Ordered, visible-only.
-	return "const pickSend=()=>{" & ¬
-		" const vis=e=>{" & ¬
-		"  if(!e)return false;" & ¬
-		"  const s=getComputedStyle(e),r=e.getBoundingClientRect();" & ¬
-		"  return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0;" & ¬
-		" };" & ¬
-		" const sels=['[data-testid=\"send-button\"]'," & ¬
-		"  'button[aria-label*=\"Skicka\"]','button[aria-label*=\"Send\"]'];" & ¬
-		" for(const s of sels){" & ¬
-		"  for(const e of document.querySelectorAll(s)){" & ¬
-		"   if(vis(e))return e;" & ¬
-		"  }" & ¬
+	return "const visS=e=>{" & ¬
+		" if(!e)return false;" & ¬
+		" const s=getComputedStyle(e),r=e.getBoundingClientRect();" & ¬
+		" return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0;" & ¬
+		"};" & ¬
+		"const pickSend=()=>{" & ¬
+		" for(const s of " & my selectorArrayJS(providerSendSelectors) & "){" & ¬
+		"  for(const e of document.querySelectorAll(s)){if(visS(e))return e;}" & ¬
 		" }" & ¬
 		" return null;" & ¬
 		"};"
 end sendButtonPickerJS
 
-on waitForPromptBox(targetWindowIndex, targetTabIndex)
+on waitForPromptBox(targetWindowId, targetTabIndex)
 	set startedAt to current date
 	
 	repeat
@@ -1226,8 +1283,7 @@ on waitForPromptBox(targetWindowIndex, targetTabIndex)
 			error "ChatGPTs textruta blev inte tillgänglig."
 		end if
 		
-		set stateText to my runJavaScript(¬
-			targetWindowIndex, ¬
+		set stateText to my runJavaScript(targetWindowId, ¬
 			targetTabIndex, ¬
 			"(() => {" & my composerPickerJS() & ¬
 			" return pickComposer()?'YES':'NO';})()")
@@ -1238,26 +1294,15 @@ on waitForPromptBox(targetWindowIndex, targetTabIndex)
 	end repeat
 end waitForPromptBox
 
-on sendChatMessage(targetWindowIndex, targetTabIndex, messageText)
-	-- Text goes in via execCommand('insertText'), the technique ask_llm.py settled
-	-- on for the same editor. The old path set the clipboard and sent Cmd+V, which
-	-- hijacked whatever David had copied, needed Safari frontmost, raced with his
-	-- typing, and collided with ask_llm.py's image paste.
-	--
-	-- Retried, because a single miss used to abort the whole handover. Observed
-	-- live 2026-07-27: with an empty composer ChatGPT renders a MICROPHONE where
-	-- the send button goes, so if the text is lost between the readiness check and
-	-- the click there is no button to click and the send fails. Re-inserting and
-	-- trying again costs a second; failing does not.
-	set messagesBefore to my countChatMessages(targetWindowIndex, targetTabIndex)
+on sendChatMessage(targetWindowId, targetTabIndex, messageText)
+	set messagesBefore to my countChatMessages(targetWindowId, targetTabIndex)
 	set attemptNumber to 0
-
+	
 	repeat
 		set attemptNumber to attemptNumber + 1
-
-		set insertResult to my insertComposerText(¬
-			targetWindowIndex, targetTabIndex, messageText)
-
+		
+		set insertResult to my insertComposerText(targetWindowId, targetTabIndex, messageText)
+		
 		if insertResult is "NO_INPUT" then
 			if attemptNumber is greater than or equal to sendAttempts then
 				error "Hittade inte ChatGPTs textruta."
@@ -1268,14 +1313,12 @@ on sendChatMessage(targetWindowIndex, targetTabIndex, messageText)
 			end if
 		else
 			try
-				my waitForComposerReady(targetWindowIndex, targetTabIndex)
-
-				set sendResult to my clickSendButton(¬
-					targetWindowIndex, targetTabIndex)
-
+				my waitForComposerReady(targetWindowId, targetTabIndex)
+				
+				set sendResult to my clickSendButton(targetWindowId, targetTabIndex)
+				
 				if sendResult is "SENT" then
-					my confirmMessageLanded(¬
-						targetWindowIndex, targetTabIndex, messagesBefore)
+					my confirmMessageLanded(targetWindowId, targetTabIndex, messagesBefore)
 					return
 				end if
 			on error sendError
@@ -1284,22 +1327,20 @@ on sendChatMessage(targetWindowIndex, targetTabIndex, messageText)
 				end if
 			end try
 		end if
-
+		
 		if attemptNumber is greater than or equal to sendAttempts then
 			error "ChatGPTs sändknapp blev inte klickbar efter " & ¬
 				attemptNumber & " försök."
 		end if
-
+		
 		delay 1
 	end repeat
 end sendChatMessage
 
-on insertComposerText(targetWindowIndex, targetTabIndex, messageText)
-	return my runJavaScript(¬
-		targetWindowIndex, ¬
+on insertComposerText(targetWindowId, targetTabIndex, messageText)
+	return my runJavaScript(targetWindowId, ¬
 		targetTabIndex, ¬
-		"(() => {" & ¬
-		my composerPickerJS() & ¬
+		"(() => {" & my composerPickerJS() & ¬
 		" const text=" & my javascriptStringLiteral(messageText) & ";" & ¬
 		" const input=pickComposer();" & ¬
 		" if(!input)return 'NO_INPUT';" & ¬
@@ -1322,12 +1363,33 @@ on insertComposerText(targetWindowIndex, targetTabIndex, messageText)
 		"})()")
 end insertComposerText
 
-on clickSendButton(targetWindowIndex, targetTabIndex)
-	return my runJavaScript(¬
-		targetWindowIndex, ¬
+on clickSendButton(targetWindowId, targetTabIndex)
+	-- Kimi has no send button; Council dispatches a synthetic Enter instead.
+	-- Anything configured send_mode:"enter" goes that route.
+	if providerSendMode is "enter" then
+		return my runJavaScript(¬
+			targetWindowId, ¬
+			targetTabIndex, ¬
+			"(() => {" & ¬
+			my composerPickerJS() & ¬
+			" const input=pickComposer();" & ¬
+			" if(!input)return 'NO_BUTTON';" & ¬
+			" input.focus();" & ¬
+			" for(const type of ['keydown','keypress','keyup']){" & ¬
+			"  input.dispatchEvent(new KeyboardEvent(type,{key:'Enter'," & ¬
+			"   code:'Enter',which:13,keyCode:13,bubbles:true,cancelable:true}));" & ¬
+			" }" & ¬
+			" return 'SENT';" & ¬
+			"})()")
+	end if
+
+	return my clickSendButtonProper(targetWindowId, targetTabIndex)
+end clickSendButton
+
+on clickSendButtonProper(targetWindowId, targetTabIndex)
+	return my runJavaScript(targetWindowId, ¬
 		targetTabIndex, ¬
-		"(() => {" & ¬
-		my sendButtonPickerJS() & ¬
+		"(() => {" & my sendButtonPickerJS() & ¬
 		" const b=pickSend();" & ¬
 		" if(!b)return 'NO_BUTTON';" & ¬
 		" if(b.disabled||b.getAttribute('aria-disabled')==='true')return 'DISABLED';" & ¬
@@ -1336,77 +1398,59 @@ on clickSendButton(targetWindowIndex, targetTabIndex)
 		"})()")
 end clickSendButton
 
-on countChatMessages(targetWindowIndex, targetTabIndex)
+on countChatMessages(targetWindowId, targetTabIndex)
 	try
-		set countText to my runJavaScript(¬
-			targetWindowIndex, ¬
+		set countText to my runJavaScript(targetWindowId, ¬
 			targetTabIndex, ¬
 			"String(document.querySelectorAll('[data-message-author-role]').length)")
-
+		
 		return countText as integer
 	on error
 		return -1
 	end try
 end countChatMessages
 
-on confirmMessageLanded(targetWindowIndex, targetTabIndex, messagesBefore)
-	-- Clicking send used to be the end of it. If ProseMirror swallowed the
-	-- input, the controller then sat waiting forever for a reply to a message
-	-- that was never sent - a silent hang, which is the worst failure mode for
-	-- something you reach for when you are already blocked.
+on confirmMessageLanded(targetWindowId, targetTabIndex, messagesBefore)
 	if messagesBefore is -1 then return
-
+	
 	set startedAt to current date
-
+	
 	repeat
 		if ((current date) - startedAt) > 20 then
 			error "Meddelandet verkar inte ha skickats till ChatGPT."
 		end if
-
-		set messagesNow to my countChatMessages(¬
-			targetWindowIndex, targetTabIndex)
-
+		
+		set messagesNow to my countChatMessages(targetWindowId, targetTabIndex)
 		if messagesNow is greater than messagesBefore then return
-
-		-- Second, independent signal. A long conversation can be virtualised,
-		-- so the turn count is not always reliable; an emptied composer after a
-		-- successful send click is. Either one is enough.
+		
 		try
-			set composerState to my runJavaScript(¬
-				targetWindowIndex, ¬
+			set composerState to my runJavaScript(targetWindowId, ¬
 				targetTabIndex, ¬
-				"(() => {" & ¬
-				my composerPickerJS() & ¬
+				"(() => {" & my composerPickerJS() & ¬
 				" const i=pickComposer();" & ¬
 				" if(!i)return 'NONE';" & ¬
 				" const v=(i.value!==undefined?i.value:i.innerText)||'';" & ¬
 				" return v.trim().length===0?'EMPTY':'FULL';" & ¬
 				"})()")
-
+			
 			if composerState is "EMPTY" then return
 		end try
-
+		
 		delay pollDelaySeconds
 	end repeat
 end confirmMessageLanded
 
 on javascriptStringLiteral(sourceText)
-	-- Build a JS string literal safely. The text is arbitrary - it contains the
-	-- brief, JSON results, quotes and newlines - and it is about to cross the
-	-- AppleScript/JavaScript boundary, which is exactly where Bryggan's
-	-- predecessor kept getting destroyed.
 	set valueText to sourceText as text
-
 	set valueText to my replaceText("\\", "\\\\", valueText)
 	set valueText to my replaceText("\"", "\\\"", valueText)
 	set valueText to my replaceText(return, "\\n", valueText)
 	set valueText to my replaceText(linefeed, "\\n", valueText)
 	set valueText to my replaceText(tab, "\\t", valueText)
-
 	return "\"" & valueText & "\""
 end javascriptStringLiteral
 
-on waitForComposerReady(targetWindowIndex, targetTabIndex)
+on waitForComposerReady(targetWindowId, targetTabIndex)
 	set startedAt to current date
 	set stableReady to 0
 	
@@ -1415,22 +1459,15 @@ on waitForComposerReady(targetWindowIndex, targetTabIndex)
 			error "Tidsgränsen överskreds vid inklistring i ChatGPT."
 		end if
 		
-		set stateText to my runJavaScript(¬
-			targetWindowIndex, ¬
+		set stateText to my runJavaScript(targetWindowId, ¬
 			targetTabIndex, ¬
-			"(() => {" & ¬
-			my composerPickerJS() & ¬
-			my sendButtonPickerJS() & ¬
+			"(() => {" & my composerPickerJS() & my sendButtonPickerJS() & ¬
 			" const input=pickComposer();" & ¬
 			" if(!input)return 'NO_INPUT';" & ¬
 			" const root=input.closest('form')||input.parentElement||document;" & ¬
-			" const visible=e=>{" & ¬
-			"  if(!e)return false;" & ¬
-			"  const s=getComputedStyle(e),r=e.getBoundingClientRect();" & ¬
-			"  return s.display!=='none'&&s.visibility!=='hidden'&&r.width>0&&r.height>0;" & ¬
-			" };" & ¬
-			" const uploading=[...root.querySelectorAll('[role=\"progressbar\"],[aria-busy=\"true\"],[data-state=\"loading\"],.animate-spin')].some(visible);" & ¬
+			" const uploading=[...root.querySelectorAll('[role=\"progressbar\"],[aria-busy=\"true\"],[data-state=\"loading\"],.animate-spin')].some(visC);" & ¬
 			" if(uploading)return 'UPLOADING';" & ¬
+			" if(" & (providerSendMode is "enter") & ")return 'READY';" & ¬
 			" const b=pickSend();" & ¬
 			" if(!b)return 'NO_BUTTON';" & ¬
 			" if(b.disabled||b.getAttribute('aria-disabled')==='true')return 'DISABLED';" & ¬
@@ -1439,10 +1476,7 @@ on waitForComposerReady(targetWindowIndex, targetTabIndex)
 		
 		if stateText is "READY" then
 			set stableReady to stableReady + 1
-			
-			if stableReady is greater than or equal to 2 then
-				return
-			end if
+			if stableReady is greater than or equal to 2 then return
 		else
 			set stableReady to 0
 		end if
@@ -1470,19 +1504,16 @@ end verifyRunner
 
 on getScriptPath()
 	set selfPath to ""
-	
 	try
 		set selfPath to POSIX path of (path to me)
 	end try
 	
 	if selfPath contains "/Script Editor.app/" or ¬
 		selfPath ends with "/Script Editor.app" then
-		
 		try
 			tell application "Script Editor"
 				if (count of documents) > 0 then
 					set documentPath to path of front document
-					
 					if documentPath is not missing value then
 						return POSIX path of documentPath
 					end if
@@ -1502,9 +1533,7 @@ end fileExists
 
 on parentDirectory(filePath)
 	set normalizedPath to my removeTrailingSlash(filePath)
-	
-	return do shell script ¬
-		"/usr/bin/dirname " & quoted form of normalizedPath
+	return do shell script "/usr/bin/dirname " & quoted form of normalizedPath
 end parentDirectory
 
 -- MARK: - Logging
@@ -1539,10 +1568,7 @@ end openLogTerminal
 on logStatus(auditRoot, messageText)
 	set bridgeDirectory to auditRoot & "/.bridge"
 	set controllerLogPath to bridgeDirectory & "/controller.log"
-	
-	set timestampText to do shell script ¬
-		"/bin/date '+%Y-%m-%d %H:%M:%S'"
-	
+	set timestampText to do shell script "/bin/date '+%Y-%m-%d %H:%M:%S'"
 	set statusLine to timestampText & " | " & messageText
 	
 	do shell script ¬
@@ -1554,20 +1580,13 @@ end logStatus
 -- MARK: - File and text helpers
 
 on writeUTF8FileAtomic(filePath, fileContent)
-	set temporaryPath to filePath & ¬
-		".tmp-" & ((random number from 100000 to 999999) as text)
-	
+	set temporaryPath to filePath & ".tmp-" & ((random number from 100000 to 999999) as text)
 	my writeUTF8File(temporaryPath, fileContent)
-	
-	do shell script ¬
-		"/bin/mv -f " & quoted form of temporaryPath & ¬
-		" " & quoted form of filePath
+	do shell script "/bin/mv -f " & quoted form of temporaryPath & " " & quoted form of filePath
 end writeUTF8FileAtomic
 
 on writeUTF8File(filePath, fileContent)
-	set fileReference to ¬
-		open for access POSIX file filePath with write permission
-	
+	set fileReference to open for access POSIX file filePath with write permission
 	try
 		set eof fileReference to 0
 		write fileContent to fileReference as «class utf8»
@@ -1576,19 +1595,16 @@ on writeUTF8File(filePath, fileContent)
 		try
 			close access fileReference
 		end try
-		
 		error errorMessage number errorNumber
 	end try
 end writeUTF8File
 
 on readUTF8File(filePath)
 	set fileReference to missing value
-	
 	try
 		set fileReference to open for access POSIX file filePath
 		set fileContent to read fileReference as «class utf8»
 		close access fileReference
-		
 		return fileContent as text
 	on error
 		if fileReference is not missing value then
@@ -1596,7 +1612,6 @@ on readUTF8File(filePath)
 				close access fileReference
 			end try
 		end if
-		
 		return ""
 	end try
 end readUTF8File
@@ -1609,12 +1624,10 @@ end deleteFileIfExists
 
 on splitText(sourceText, delimiterText)
 	set oldDelimiters to AppleScript's text item delimiters
-	
 	try
 		set AppleScript's text item delimiters to delimiterText
 		set resultItems to text items of sourceText
 		set AppleScript's text item delimiters to oldDelimiters
-		
 		return resultItems
 	on error errorMessage number errorNumber
 		set AppleScript's text item delimiters to oldDelimiters
@@ -1624,40 +1637,30 @@ end splitText
 
 on removeTrailingSlash(inputText)
 	set valueText to inputText as text
-	
-	repeat while valueText ends with "/" and ¬
-		(length of valueText) > 1
-		
+	repeat while valueText ends with "/" and (length of valueText) > 1
 		set valueText to text 1 thru -2 of valueText
 	end repeat
-	
 	return valueText
 end removeTrailingSlash
 
 on jsonEscape(inputText)
 	set valueText to inputText as text
-	
 	set valueText to my replaceText("\\", "\\\\", valueText)
 	set valueText to my replaceText("\"", "\\\"", valueText)
 	set valueText to my replaceText(return, "\\n", valueText)
 	set valueText to my replaceText(linefeed, "\\n", valueText)
 	set valueText to my replaceText(tab, "\\t", valueText)
-	
 	return valueText
 end jsonEscape
 
 on replaceText(findText, replacementText, sourceText)
 	set oldDelimiters to AppleScript's text item delimiters
-	
 	try
 		set AppleScript's text item delimiters to findText
 		set textItems to text items of sourceText
-		
 		set AppleScript's text item delimiters to replacementText
 		set joinedText to textItems as text
-		
 		set AppleScript's text item delimiters to oldDelimiters
-		
 		return joinedText
 	on error errorMessage number errorNumber
 		set AppleScript's text item delimiters to oldDelimiters
