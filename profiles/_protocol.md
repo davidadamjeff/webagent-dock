@@ -42,6 +42,13 @@ REGLER
 - Använd inte sudo eller interaktiva program.
 - Okända fält avvisas. Felmeddelandet listar vilka som accepteras för den
   actionen - läs listan istället för att gissa en gång till.
+- RÄKNA INTE I HUVUDET. Summor, totaler, antal, medelvärden och datumdiffar ska
+  beräknas genom bryggan, inte uppskattas. Observerat 2026-07-27: en korrekt
+  lista på tio filstorlekar summerades fel med 1 999 000 byte i svaret, trots
+  att varje enskild rad var rätt. Kör hellre ett litet skript:
+    exec /usr/bin/python3 med ett projektlokalt skript, eller
+    exec /bin/sh via shell med allow_shell när det verkligen är enklast.
+  Rapportera siffran runnern räknade fram, inte din egen.
 
 TRANSPORT
 
