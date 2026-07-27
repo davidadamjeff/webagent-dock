@@ -432,13 +432,29 @@ def test_every_provider_resolves_to_fourteen_fields(provider_id):
     assert fields[11] in ("button", "enter")
 
 
-def test_only_chatgpt_claims_to_be_verified():
-    """Selectors came from Council but were never round-tripped in Bryggan.
-    Anything marked verified must actually have been driven live."""
+# Driven end to end in Bryggan: prompt sent, BRIDGE block read back out of a
+# pre>code element, job executed, BRIDGE_RESULT posted back and parsed intact.
+VERIFIED_PROVIDERS = {"chatgpt", "gemini", "meta"}
+
+
+def test_only_actually_tested_providers_claim_to_be_verified():
+    """Selectors came from Council, which reads answers as TEXT. Bryggan reads
+    pre>code blocks, which is a different thing - so verified must mean somebody
+    watched a real round trip, not that a selector exists."""
     for provider_id in PROVIDER_IDS:
         verified = config("provider", provider_id).split("|~|")[13]
-        expected = "1" if provider_id == "chatgpt" else "0"
+        expected = "1" if provider_id in VERIFIED_PROVIDERS else "0"
         assert verified == expected, provider_id
+
+
+@pytest.mark.parametrize("provider_id", sorted(VERIFIED_PROVIDERS))
+def test_verified_providers_carry_a_note_about_what_was_tested(provider_id):
+    import json as _json
+    entry = _json.load(
+        (Path(__file__).with_name("config.json")).open(encoding="utf-8")
+    )["providers"][provider_id]
+    assert entry.get("verified") is True
+    assert "erified live" in str(entry.get("_note", "")), provider_id
 
 
 def test_kimi_uses_enter_because_it_has_no_send_button():
