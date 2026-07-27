@@ -2063,18 +2063,60 @@ def build_chat_result(
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
+MAX_LOG_BYTES = 1_000_000
+
+
+def rotate_log(path: Path) -> bool:
+    """Truncate a log to its last half once it passes MAX_LOG_BYTES.
+
+    Retention only ever pruned .bridge/sessions, so bridge.log and especially
+    controller.log grew without limit - and controller.log is the chatty one
+    (379 lines after a single day of testing, 150 of them tab-lookup debug).
+    Kept as a truncation rather than a rename so there is exactly one file to
+    tail and no .1/.2 generations to reason about.
+    """
+
+    try:
+        if not path.is_file() or path.stat().st_size <= MAX_LOG_BYTES:
+            return False
+
+        data = path.read_bytes()
+        keep = data[len(data) // 2 :]
+        newline = keep.find(b"\n")
+
+        if newline >= 0:
+            keep = keep[newline + 1 :]
+
+        header = (
+            "--- trimmed %s: kept the most recent %d bytes ---\n"
+            % (utc_now_iso(), len(keep))
+        ).encode("utf-8")
+
+        safe_write_bytes(path, header + keep, 0o600)
+        return True
+    except OSError:
+        return False
+
+
 def prune_sessions(project_root: Path, keep_days: int) -> Dict[str, Any]:
-    """Delete audit directories older than keep_days.
+    """Delete audit directories older than keep_days, and trim the logs.
 
     .bridge grows without limit otherwise, and the README notes it can hold task
     and account data, so unbounded retention is a liability rather than a
     feature.
     """
 
-    base = project_root / ".bridge" / "sessions"
+    bridge = project_root / ".bridge"
+    rotated = [
+        name
+        for name in ("controller.log", "bridge.log")
+        if rotate_log(bridge / name)
+    ]
+
+    base = bridge / "sessions"
 
     if not base.is_dir():
-        return {"removed": 0, "kept": 0}
+        return {"removed": 0, "kept": 0, "rotated": rotated}
 
     cutoff = time.time() - (keep_days * 86_400)
     removed = 0
@@ -2092,7 +2134,7 @@ def prune_sessions(project_root: Path, keep_days: int) -> Dict[str, Any]:
         except OSError:
             kept += 1
 
-    return {"removed": removed, "kept": kept}
+    return {"removed": removed, "kept": kept, "rotated": rotated}
 
 
 def handle_request(
