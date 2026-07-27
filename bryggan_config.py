@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Read config.json on behalf of Bryggan.applescript.
+
+WHY A HELPER
+------------
+AppleScript has no JSON parser, and `do shell script` normalises line endings on
+the way back - whether that lands as CR or LF is the kind of detail that works on
+one machine and splits wrong on the next. So every value crosses the boundary
+joined by explicit tokens that cannot occur in a path or a label:
+
+    fields joined by  |~|
+    records joined by |~~|
+
+Placeholders expanded everywhere:
+    {bryggan}  this folder
+    {root}     the selected target root
+    {icloud}   iCloud Drive root
+
+Python 3.9 compatible, stdlib only.
+
+    bryggan_config.py chat                 -> url|~|projfrag|~|convfrag
+    bryggan_config.py retention            -> integer
+    bryggan_config.py list-targets         -> id|~|label|~~|id|~|label...
+    bryggan_config.py target <id>          -> id|~|label|~|root|~|handshake|~|
+                                              modes|~|ask_root|~|url|~|pf|~|cf
+    bryggan_config.py brief <id> [--root R]-> one argv item per record
+    bryggan_config.py check-root <path>    -> OK  or  REFUSED: reason
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+FIELD = "|~|"
+RECORD = "|~~|"
+
+HERE = Path(__file__).resolve().parent
+CONFIG_PATH = HERE / "config.json"
+ICLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs"
+
+# Roots that must never become a project root. A typo in the folder picker
+# should not hand ChatGPT the whole machine. iCloud Drive itself is allowed on
+# purpose - that is where Bryggan lives and the "free" target starts.
+FORBIDDEN_ROOTS = {
+    Path("/"),
+    Path("/Users"),
+    Path("/System"),
+    Path("/Library"),
+    Path("/Applications"),
+    Path("/Volumes"),
+    Path("/private"),
+    Path("/etc"),
+    Path("/var"),
+    Path("/tmp"),
+    Path.home(),
+    Path.home() / "Library",
+}
+
+
+def load() -> Dict[str, Any]:
+    try:
+        with CONFIG_PATH.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def expand(value: str, root: Optional[str] = None) -> str:
+    text = str(value or "")
+    text = text.replace("{bryggan}", str(HERE))
+    text = text.replace("{icloud}", str(ICLOUD))
+    if root is not None:
+        text = text.replace("{root}", str(root))
+    return text
+
+
+def targets(data: Dict[str, Any]) -> List[Dict[str, Any]]:
+    raw = data.get("targets")
+    return [t for t in raw if isinstance(t, dict)] if isinstance(raw, list) else []
+
+
+def find_target(data: Dict[str, Any], target_id: str) -> Optional[Dict[str, Any]]:
+    for target in targets(data):
+        if str(target.get("id")) == target_id:
+            return target
+    return None
+
+
+def check_root(path_text: str) -> str:
+    """Return 'OK' or 'REFUSED: reason'."""
+    if not path_text.strip():
+        return "REFUSED: ingen katalog angiven"
+
+    try:
+        path = Path(path_text).expanduser().resolve(strict=False)
+    except Exception as exc:
+        return "REFUSED: kunde inte tolka sokvagen (%s)" % exc
+
+    if not path.is_dir():
+        return "REFUSED: %s ar ingen katalog" % path
+
+    if path in FORBIDDEN_ROOTS:
+        return (
+            "REFUSED: %s ar for bred som projektrot. Valj en projektmapp, "
+            "inte en systemkatalog eller hela hemkatalogen." % path
+        )
+
+    if len(path.parts) < 3:
+        return "REFUSED: %s ligger for hogt upp i filsystemet" % path
+
+    return "OK"
+
+
+def emit(parts: List[str], separator: str = FIELD) -> None:
+    sys.stdout.write(separator.join(parts))
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(description="Bryggan config reader")
+    parser.add_argument("command")
+    parser.add_argument("value", nargs="?", default="")
+    parser.add_argument("--root", default=None)
+    args = parser.parse_args(argv)
+
+    data = load()
+    command = args.command
+
+    if command == "chat":
+        chat = data.get("chat") or {}
+        emit([
+            expand(chat.get("conversation_url") or "https://chatgpt.com/"),
+            str(chat.get("project_fragment") or ""),
+            str(chat.get("conversation_fragment") or ""),
+        ])
+        return 0
+
+    if command == "retention":
+        sys.stdout.write(str(data.get("retention_days") or 21))
+        return 0
+
+    if command == "list-targets":
+        rows = [
+            FIELD.join([str(t.get("id") or ""), str(t.get("label") or t.get("id") or "")])
+            for t in targets(data)
+        ]
+        emit(rows, RECORD)
+        return 0
+
+    if command == "target":
+        target = find_target(data, args.value)
+        if target is None:
+            sys.stdout.write("")
+            return 1
+
+        chat = data.get("chat") or {}
+        modes = target.get("modes")
+        modes_text = ",".join(str(m) for m in modes) if isinstance(modes, list) else ""
+
+        emit([
+            str(target.get("id") or ""),
+            str(target.get("label") or ""),
+            expand(target.get("root") or ""),
+            str(HERE / expand(target.get("handshake") or "")),
+            modes_text,
+            "1" if target.get("ask_root") else "0",
+            expand(target.get("conversation_url") or chat.get("conversation_url") or "https://chatgpt.com/"),
+            str(target.get("project_fragment", chat.get("project_fragment", "")) or ""),
+            str(target.get("conversation_fragment", chat.get("conversation_fragment", "")) or ""),
+        ])
+        return 0
+
+    if command == "brief":
+        target = find_target(data, args.value)
+        if target is None:
+            sys.stdout.write("")
+            return 1
+
+        root = args.root if args.root is not None else expand(target.get("root") or "")
+        brief = target.get("brief")
+
+        if not isinstance(brief, list) or not brief:
+            sys.stdout.write("")
+            return 0
+
+        emit([expand(item, root) for item in brief], RECORD)
+        return 0
+
+    if command == "check-root":
+        sys.stdout.write(check_root(args.value or args.root or ""))
+        return 0
+
+    sys.stderr.write("unknown command: %s\n" % command)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

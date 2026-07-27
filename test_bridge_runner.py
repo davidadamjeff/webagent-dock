@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""Smoke tests for scripts/bryggan/bridge_runner.py.
+
+  python3 -m pytest scripts/bryggan/ -q
+
+History (2026-07-26): this file used to live at bryggan/test_bridge_runner.py next
+to an EARLIER copy of the runner, and it contained no `def test_*` functions at
+all - it was a `main()` that pytest silently collected as zero tests, so the repo
+reported a test file it never actually ran. It has been moved next to the
+surviving hardened runner and rewritten as real tests.
+
+The interesting difference between the two copies was the shell policy: the old
+runner ran `action: shell` unconditionally, the hardened one refuses it. That
+refusal is asserted here so the hardening cannot be lost silently.
+
+2026-07-27: shell is now gated on `allow_shell` rather than
+`allow_outside_project`, so that a routine pipeline no longer forces the caller
+to switch off path confinement as well. Both the new flag and the legacy one are
+asserted, because stored requests and habits still use the old spelling.
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+RUNNER = Path(__file__).with_name("bridge_runner.py")
+CONFIG = Path(__file__).with_name("bryggan_config.py")
+PROFILES = Path(__file__).parent / "profiles"
+
+
+def make_root(root: Path) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "AGENTS.md").write_text("# Test\n", encoding="utf-8")
+    (root / "README.md").write_text("# Test project\n", encoding="utf-8")
+    (root / "tmp").mkdir(exist_ok=True)
+    (root / "tmp" / "example.txt").write_text("hello\nworld\n", encoding="utf-8")
+    return root
+
+
+def run_request(root: Path, request, extra=()):
+    req = root / "request.json"
+    res = root / "result.json"
+    req.write_text(json.dumps(request), encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(RUNNER), "--project-root", str(root),
+         "--request-file", str(req), "--result-file", str(res)] + list(extra),
+        stdout=subprocess.DEVNULL, check=False,
+    )
+    return json.loads(res.read_text(encoding="utf-8"))
+
+
+def call(request, extra=()):
+    with tempfile.TemporaryDirectory() as temporary:
+        return run_request(make_root(Path(temporary)), request, extra)
+
+
+@pytest.fixture()
+def project(tmp_path):
+    """A project root that survives the test, so files can be inspected."""
+    return make_root(tmp_path / "project")
+
+
+def req(**kw):
+    return dict({"schema_version": 1, "id": kw.get("action", "r")}, **kw)
+
+
+# ------------------------------------------------------------ existing floor
+
+
+def test_ping():
+    assert call(req(action="ping"))["ok"] is True
+
+
+def test_write_then_exec_reads_it_back():
+    out = call(req(action="exec", argv=["/bin/cat", "tmp/example.txt"]))
+    assert out["ok"] is True
+    assert out["data"]["stdout"] == "hello\nworld\n"
+
+
+def test_read_outside_project_root_is_refused():
+    out = call(req(action="read_file", path="/etc/passwd"))
+    assert out["ok"] is False
+    assert "outside the project root" in out["error"]["message"]
+
+
+def test_privileged_executable_is_blocked():
+    out = call(req(action="exec", argv=["sudo", "true"]))
+    assert out["ok"] is False
+    assert "blocked" in out["error"]["message"]
+
+
+def test_shell_is_refused_by_default():
+    """The hardening the older duplicate lacked - keep it."""
+    out = call(req(action="shell", command="printf hello | tr a-z A-Z", shell="/bin/bash"))
+    assert out["ok"] is False
+    assert "allow_shell" in out["error"]["message"]
+
+
+def test_shell_runs_when_explicitly_unconfined():
+    """The legacy spelling must keep working for stored requests."""
+    out = call(req(action="shell", command="printf hello | tr a-z A-Z",
+                   shell="/bin/bash", allow_outside_project=True))
+    assert out["ok"] is True
+    assert out["data"]["stdout"] == "HELLO"
+
+
+# ------------------------------------------------- allow_shell vs confinement
+
+
+def test_allow_shell_runs_pipeline_without_lifting_path_confinement():
+    out = call(req(action="shell", command="printf hello | tr a-z A-Z",
+                   shell="/bin/bash", allow_shell=True))
+    assert out["ok"] is True
+    assert out["data"]["stdout"] == "HELLO"
+    assert out["data"]["outside_project_allowed"] is False
+    assert out["data"]["project_confinement"] == "shell_allowed_cwd_confined"
+
+
+def test_allow_shell_does_not_permit_a_blocked_executable():
+    out = call(req(action="shell", command="sudo id", shell="/bin/bash",
+                   allow_shell=True))
+    assert out["ok"] is False
+    assert "blocked" in out["error"]["message"]
+
+
+# ------------------------------------------------------------ expect_exit_codes
+
+
+def test_nonzero_exit_is_an_error_by_default():
+    out = call(req(action="exec", argv=["/usr/bin/grep", "nope", "tmp/example.txt"]))
+    assert out["ok"] is False
+    assert out["error"]["type"] == "ProcessExitError"
+
+
+def test_expected_nonzero_exit_is_success():
+    """grep exiting 1 means 'no match', not 'failed'."""
+    out = call(req(action="exec", argv=["/usr/bin/grep", "nope", "tmp/example.txt"],
+                   expect_exit_codes=[0, 1]))
+    assert out["ok"] is True
+    assert out["data"]["exit_code"] == 1
+    assert out["data"]["expected_exit_codes"] == [0, 1]
+
+
+def test_expect_exit_codes_must_be_a_list():
+    out = call(req(action="exec", argv=["/bin/echo", "x"], expect_exit_codes=0))
+    assert out["ok"] is False
+    assert "expect_exit_codes" in out["error"]["message"]
+
+
+# ------------------------------------------------------------ replace_in_file
+
+
+def test_replace_in_file_edits_and_keeps_a_backup(project):
+    out = run_request(project, req(action="replace_in_file", path="tmp/example.txt",
+                                   old="world", new="there"))
+    assert out["ok"] is True
+    assert out["data"]["replacements"] == 1
+    assert (project / "tmp" / "example.txt").read_text() == "hello\nthere\n"
+    backup = project / out["data"]["backup_file"]
+    assert backup.read_text() == "hello\nworld\n"
+
+
+def test_replace_in_file_refuses_an_ambiguous_match(project):
+    (project / "tmp" / "dup.txt").write_text("x\nx\n", encoding="utf-8")
+    out = run_request(project, req(action="replace_in_file", path="tmp/dup.txt",
+                                   old="x", new="y"))
+    assert out["ok"] is False
+    assert "matches 2 times" in out["error"]["message"]
+    assert (project / "tmp" / "dup.txt").read_text() == "x\nx\n"
+
+
+def test_replace_all_handles_repeats(project):
+    (project / "tmp" / "dup.txt").write_text("x\nx\n", encoding="utf-8")
+    out = run_request(project, req(action="replace_in_file", path="tmp/dup.txt",
+                                   old="x", new="y", replace_all=True))
+    assert out["ok"] is True
+    assert out["data"]["replacements"] == 2
+    assert (project / "tmp" / "dup.txt").read_text() == "y\ny\n"
+
+
+def test_replace_in_file_reports_a_missing_match(project):
+    out = run_request(project, req(action="replace_in_file", path="tmp/example.txt",
+                                   old="absent", new="x"))
+    assert out["ok"] is False
+    assert "not found" in out["error"]["message"]
+
+
+def test_replace_in_file_is_project_confined():
+    out = call(req(action="replace_in_file", path="/etc/hosts", old="a", new="b"))
+    assert out["ok"] is False
+    assert "outside the project root" in out["error"]["message"]
+
+
+# ------------------------------------------------------------------- search
+
+
+def test_search_finds_matches(project):
+    out = run_request(project, req(action="search", pattern="wor.d", path="tmp"))
+    assert out["ok"] is True
+    assert out["data"]["match_count"] == 1
+    assert out["data"]["matches"][0]["line"] == 2
+
+
+def test_search_caps_results(project):
+    (project / "tmp" / "many.txt").write_text("hit\n" * 50, encoding="utf-8")
+    out = run_request(project, req(action="search", pattern="hit", path="tmp",
+                                   max_results=5))
+    assert out["ok"] is True
+    assert out["data"]["match_count"] == 5
+    assert out["data"]["truncated"] is True
+
+
+def test_search_rejects_a_bad_pattern(project):
+    out = run_request(project, req(action="search", pattern="([unclosed"))
+    assert out["ok"] is False
+    assert "regular expression" in out["error"]["message"]
+
+
+def test_search_skips_the_audit_directory(project):
+    """.bridge holds task and account data; it must never turn up in results."""
+    noisy = project / ".bridge" / "sessions" / "old"
+    noisy.mkdir(parents=True)
+    (noisy / "leak.txt").write_text("needle\n", encoding="utf-8")
+    out = run_request(project, req(action="search", pattern="needle"))
+    assert out["ok"] is True
+    # request.json sits in the root during tests and contains the pattern, so
+    # assert the actual invariant rather than a zero count.
+    assert not any(
+        match["path"].startswith(".bridge") for match in out["data"]["matches"]
+    )
+
+
+# ------------------------------------------------- session dir, chat, prune
+
+
+def test_session_dir_override_keeps_one_directory_per_job(project):
+    session = project / ".bridge" / "sessions" / "job-1"
+    out = run_request(project, req(action="ping"),
+                      extra=["--session-dir", str(session)])
+    assert out["ok"] is True
+    assert (session / "request.json").is_file()
+    assert (session / "result.json").is_file()
+
+
+def test_chat_result_is_written_and_bounded(project):
+    session = project / ".bridge" / "sessions" / "job-2"
+    session.mkdir(parents=True)
+    chat = session / "chat-result.json"
+    out = run_request(
+        project,
+        req(action="exec", argv=["/usr/bin/seq", "1", "20000"],
+            max_capture_chars=150_000),
+        extra=["--session-dir", str(session),
+               "--chat-result-file", str(chat),
+               "--max-chat-chars", "4000"],
+    )
+    assert out["ok"] is True
+    payload = json.loads(chat.read_text(encoding="utf-8"))
+    assert payload["_bridge_transport"]["chat_truncated"] is True
+    assert len(chat.read_text(encoding="utf-8")) < 4000
+    # The full copy is still complete on disk.
+    assert len(json.dumps(out["data"]["stdout"])) > 50_000
+
+
+def test_chat_result_is_compact_so_prosemirror_cannot_corrupt_it(project):
+    """Verified live 2026-07-27 against ChatGPT.
+
+    result.json is pretty-printed for human reading. Pretty-printed JSON does
+    NOT survive the composer: ProseMirror converts each run of indentation
+    spaces into U+00A0, and the receiver's JSON.parse dies with
+    "Unrecognized token ' '". The chat copy must have no consecutive spaces.
+    """
+    session = project / ".bridge" / "sessions" / "job-compact"
+    session.mkdir(parents=True)
+    chat = session / "chat-result.json"
+    run_request(project, req(action="ping"),
+                extra=["--session-dir", str(session),
+                       "--chat-result-file", str(chat)])
+
+    chat_text = chat.read_text(encoding="utf-8")
+    full_text = (session / "result.json").read_text(encoding="utf-8")
+
+    assert "  " in full_text, "result.json should stay readable on disk"
+    assert "  " not in chat_text, "chat copy must not contain consecutive spaces"
+    assert "\n" not in chat_text.strip(), "chat copy must be a single line"
+    assert json.loads(chat_text)["ok"] is True
+
+
+def test_large_search_keeps_a_usable_prefix_of_matches(project):
+    """200 matches is ~57 KB. Trim the list; never delete it outright."""
+    (project / "tmp" / "many.txt").write_text(
+        "a line that mentions needle here\n" * 400, encoding="utf-8"
+    )
+    session = project / ".bridge" / "sessions" / "job-3"
+    session.mkdir(parents=True)
+    chat = session / "chat-result.json"
+    out = run_request(
+        project,
+        req(action="search", pattern="needle", path="tmp", max_results=400),
+        extra=["--session-dir", str(session),
+               "--chat-result-file", str(chat),
+               "--max-chat-chars", "6000"],
+    )
+    assert out["ok"] is True
+    assert out["data"]["match_count"] == 400
+
+    payload = json.loads(chat.read_text(encoding="utf-8"))
+    matches = payload["data"]["matches"]
+    assert isinstance(matches, list), "matches must survive as a list"
+    assert 0 < len(matches) < 400
+    assert payload["data"]["matches_truncated"]["total"] == 400
+    assert matches[0]["line"] == 1
+    assert len(chat.read_text(encoding="utf-8")) < 6500
+
+
+def test_prune_removes_old_sessions_only(project):
+    import os
+    import time
+
+    base = project / ".bridge" / "sessions"
+    old = base / "old"
+    fresh = base / "fresh"
+    old.mkdir(parents=True)
+    fresh.mkdir(parents=True)
+    ancient = time.time() - (60 * 86_400)
+    os.utime(old, (ancient, ancient))
+
+    completed = subprocess.run(
+        [sys.executable, str(RUNNER), "--project-root", str(project),
+         "--prune-days", "14"],
+        stdout=subprocess.PIPE, check=False,
+    )
+    summary = json.loads(completed.stdout.decode())
+    assert summary["removed"] == 1
+    assert not old.exists()
+    assert fresh.exists()
+
+
+# -------------------------------------------------------------------- brief
+
+
+@pytest.mark.parametrize("profile", ["peroptyx", "messenger", "free"])
+def test_every_profile_brief_survives_a_nonsense_root(profile, tmp_path):
+    """A brief must never crash - it runs exactly when things are going badly."""
+    completed = subprocess.run(
+        [sys.executable, str(PROFILES / profile / "brief.py"),
+         "--root", str(tmp_path / "does-not-exist"), "--scope", "nothing"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+    )
+    assert completed.returncode == 0, completed.stderr.decode()
+    assert "Bryggan" in completed.stdout.decode("utf-8")
+
+
+@pytest.mark.parametrize("profile", ["peroptyx", "messenger", "free"])
+def test_every_profile_brief_stays_small(profile):
+    completed = subprocess.run(
+        [sys.executable, str(PROFILES / profile / "brief.py"), "--json"],
+        stdout=subprocess.PIPE, check=False,
+    )
+    payload = json.loads(completed.stdout.decode("utf-8"))
+    assert payload["bytes"] < 14_000
+
+
+@pytest.mark.parametrize("profile", ["peroptyx", "messenger", "free"])
+def test_every_profile_has_a_handshake_with_the_shared_protocol(profile):
+    template = (PROFILES / profile / "handshake.md").read_text(encoding="utf-8")
+    for placeholder in ("{{PROTOCOL}}", "{{BRIEF}}", "{{PROJECT_ROOT}}"):
+        assert placeholder in template, "%s missing %s" % (profile, placeholder)
+    assert (PROFILES / "_protocol.md").is_file()
+
+
+def config(*args):
+    completed = subprocess.run(
+        [sys.executable, str(CONFIG)] + list(args),
+        stdout=subprocess.PIPE, check=False,
+    )
+    return completed.stdout.decode("utf-8")
+
+
+def test_config_lists_targets():
+    rows = [r for r in config("list-targets").split("|~~|") if r]
+    assert len(rows) >= 3
+    ids = [r.split("|~|")[0] for r in rows]
+    assert {"peroptyx", "messenger", "free"} <= set(ids)
+
+
+@pytest.mark.parametrize("target_id", ["peroptyx", "messenger", "free"])
+def test_every_target_resolves_to_nine_fields(target_id):
+    """AppleScript indexes these positionally; a short record is a crash."""
+    fields = config("target", target_id).split("|~|")
+    assert len(fields) == 9, fields
+    assert fields[0] == target_id
+    assert Path(fields[3]).is_file(), "handshake missing: %s" % fields[3]
+
+
+@pytest.mark.parametrize("bad", ["/", "/Users", "/Volumes", str(Path.home())])
+def test_config_refuses_broad_roots(bad):
+    assert config("check-root", bad).startswith("REFUSED")
+
+
+def test_config_accepts_a_real_project():
+    verdict = config("check-root", str(Path(__file__).parent))
+    assert verdict == "OK"
+
+
+def test_runner_refuses_a_broad_root(tmp_path):
+    request = tmp_path / "r.json"
+    request.write_text(json.dumps(req(action="ping")), encoding="utf-8")
+    completed = subprocess.run(
+        [sys.executable, str(RUNNER), "--project-root", str(Path.home()),
+         "--request-file", str(request)],
+        stdout=subprocess.PIPE, check=False,
+    )
+    payload = json.loads(completed.stdout.decode("utf-8"))
+    assert payload["ok"] is False
+    assert "too broad" in payload["error"]["message"]
+
+
+def test_runner_accepts_an_unmarked_project(tmp_path):
+    """messenger-skill has no AGENTS.md/README.md; that must be fine now."""
+    root = tmp_path / "plain" / "project"
+    root.mkdir(parents=True)
+    (root / "note.txt").write_text("hi\n", encoding="utf-8")
+    out = run_request(root, req(action="list_dir", path="."))
+    assert out["ok"] is True
+
+
+def test_audit_root_keeps_the_target_folder_clean(tmp_path):
+    target = tmp_path / "target" / "proj"
+    target.mkdir(parents=True)
+    (target / "f.txt").write_text("x\n", encoding="utf-8")
+    audit = tmp_path / "bryggan" / "home"
+    audit.mkdir(parents=True)
+
+    request = target / "r.json"
+    result = target / "res.json"
+    request.write_text(json.dumps(req(action="ping")), encoding="utf-8")
+    subprocess.run(
+        [sys.executable, str(RUNNER), "--project-root", str(target),
+         "--audit-root", str(audit), "--request-file", str(request),
+         "--result-file", str(result)],
+        stdout=subprocess.DEVNULL, check=False,
+    )
+    assert (audit / ".bridge" / "bridge.log").is_file()
+    assert not (target / ".bridge").exists()
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))
