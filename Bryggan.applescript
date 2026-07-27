@@ -42,6 +42,8 @@ property bridgeVersion : "5.0"
 
 -- Set from config.json by askTarget(). A hardcoded conversation id is stale the
 -- moment a new conversation is started, and it fails at the worst possible time.
+property defaultBridgeHome : "/Users/david/Library/Mobile Documents/com~apple~CloudDocs/Bryggan"
+
 property fallbackConversationURL : "https://chatgpt.com/"
 property targetConversationURL : "https://chatgpt.com/"
 property preferredProjectURLFragment : ""
@@ -53,6 +55,7 @@ property heartbeatEveryPolls : 120
 property composerTimeoutSeconds : 180
 property maxChatResultCharacters : 24000
 property bridgeRetentionDays : 21
+property sendAttempts : 3
 
 property blockPrefix : "BRIDGE:"
 property blockEndMarker : ":END:"
@@ -75,6 +78,17 @@ on runBridge()
 	end if
 	
 	set bridgeHome to my parentDirectory(scriptPath)
+
+	-- `osascript /sökväg/Bryggan.applescript` resolves correctly, but a few
+	-- launch paths do not: piping the source through stdin makes `path to me`
+	-- report /usr/bin/osascript, and bridgeHome would become /usr/bin. Bryggan
+	-- now has a fixed home, so fall back to it rather than failing.
+	if not my fileExists(bridgeHome & "/bridge_runner.py") then
+		if my fileExists(defaultBridgeHome & "/bridge_runner.py") then
+			set bridgeHome to defaultBridgeHome
+		end if
+	end if
+
 	set runnerPath to bridgeHome & "/bridge_runner.py"
 	set configReaderPath to bridgeHome & "/bryggan_config.py"
 
@@ -88,17 +102,14 @@ on runBridge()
 
 	my verifyRunner(runnerPath)
 
-	-- Which project is this handover about? This is the FIRST question, before
-	-- Safari is touched, because everything after it depends on the answer:
-	-- the project root, the handshake, the brief, and often the conversation.
-	set targetInfoList to my askTarget(configReaderPath)
-
-	set targetId to item 1 of targetInfoList
-	set projectRoot to item 2 of targetInfoList
-	set handshakePath to item 3 of targetInfoList
-	set handoverMode to item 4 of targetInfoList
-	set handoverScope to item 5 of targetInfoList
-	set targetLabel to item 6 of targetInfoList
+	-- No macOS dialogs. Bryggan attaches to ChatGPT and lets ChatGPT ask David
+	-- which project this is about, so he only ever talks to one thing. The answer
+	-- comes back as a set_target job, handled by this controller.
+	set restored to my loadTargetState(bridgeHome)
+	set targetId to item 1 of restored
+	set projectRoot to item 2 of restored
+	set handshakePath to item 3 of restored
+	set targetLabel to item 4 of restored
 
 	my pruneOldSessions(runnerPath, bridgeHome)
 
@@ -106,13 +117,17 @@ on runBridge()
 	my logStatus(bridgeHome, "START | Bryggan " & bridgeVersion)
 	my logStatus(bridgeHome, "RUNNER | Self-test OK | " & runnerPath)
 	my logStatus(bridgeHome, "HOME | " & bridgeHome)
-	my logStatus(bridgeHome, "TARGET | " & targetId & " | " & targetLabel)
-	my logStatus(bridgeHome, "PROJECT | " & projectRoot)
-	my logStatus(bridgeHome, ¬
-		"HANDOVER | mode=" & handoverMode & " | scope=" & handoverScope)
 
-	set briefText to my generateBrief(¬
-		configReaderPath, targetId, projectRoot, handoverMode, handoverScope)
+	-- Attach to whatever chat is configured as the default; a target may move us
+	-- to its own conversation later.
+	set chatDefaults to my readConfig(configReaderPath, {"chat"})
+	set chatItems to my splitText(chatDefaults, "|~|")
+
+	if (count of chatItems) is greater than or equal to 3 then
+		set targetConversationURL to item 1 of chatItems
+		set preferredProjectURLFragment to item 2 of chatItems
+		set preferredConversationFragment to item 3 of chatItems
+	end if
 
 	set targetInfo to my findChatGPTTab()
 	set targetWindowIndex to item 1 of targetInfo
@@ -126,19 +141,17 @@ on runBridge()
 	set lastHandledSignature to my latestBridgeBlockSignature(¬
 		targetWindowIndex, targetTabIndex)
 
-	set handshakeText to my buildHandshake(¬
-		bridgeHome, ¬
-		handshakePath, ¬
-		runnerPath, ¬
-		projectRoot, ¬
-		targetURL, ¬
-		briefText)
-	
+	set handshakeText to my buildBootstrap(¬
+		bridgeHome, configReaderPath, runnerPath, targetURL, targetLabel, targetId)
+
 	my sendChatMessage(¬
 		targetWindowIndex, ¬
 		targetTabIndex, ¬
 		handshakeText)
-	
+
+	set lastHandledSignature to my latestBridgeBlockSignature(¬
+		targetWindowIndex, targetTabIndex)
+
 	my logStatus(bridgeHome, ¬
 		"HANDSHAKE | Sent; validated signature listener active")
 	
@@ -239,22 +252,52 @@ on runBridge()
 							"JOB " & jobNumber & ¬
 							" | Stable validated BRIDGE block")
 						
-						set executionResult to my executeRequest(¬
-							candidateRequestJSON, ¬
-							candidateRawBlock, ¬
-							runnerPath, ¬
-							projectRoot, ¬
-							bridgeHome, ¬
-							jobNumber)
-						
-						set resultJSON to item 1 of executionResult
-						set resultAbsolutePath to item 2 of executionResult
-						set resultRelativePath to item 3 of executionResult
-						set chatResultPath to item 4 of executionResult
+						-- set_target is a CONTROLLER action, not a runner action: it
+						-- changes which project the bridge points at, and the runner
+						-- is handed a root per job. Intercepting it here is what lets
+						-- David choose the project by talking to ChatGPT instead of
+						-- clicking a macOS dialog.
+						set requestedAction to my jsonFieldValue(¬
+							candidateRequestJSON, "action")
 
-						set chatResultJSON to my prepareResultForChat(¬
-							resultJSON, ¬
-							chatResultPath)
+						if requestedAction is "set_target" then
+							set switchResult to my handleSetTarget(¬
+								candidateRequestJSON, ¬
+								configReaderPath, ¬
+								bridgeHome)
+
+							set targetId to item 1 of switchResult
+							set projectRoot to item 2 of switchResult
+							set handshakePath to item 3 of switchResult
+							set targetLabel to item 4 of switchResult
+							set chatResultJSON to item 5 of switchResult
+
+							my logStatus(bridgeHome, ¬
+								"TARGET | " & targetId & " | " & projectRoot)
+
+						else if projectRoot is "" then
+							-- No project chosen yet. Refuse rather than guess a root.
+							set chatResultJSON to my noTargetJSON(configReaderPath)
+
+							my logStatus(bridgeHome, ¬
+								"REFUSED | " & requestedAction & " before any target chosen")
+
+						else
+							set executionResult to my executeRequest(¬
+								candidateRequestJSON, ¬
+								candidateRawBlock, ¬
+								runnerPath, ¬
+								projectRoot, ¬
+								bridgeHome, ¬
+								jobNumber)
+
+							set resultJSON to item 1 of executionResult
+							set chatResultPath to item 4 of executionResult
+
+							set chatResultJSON to my prepareResultForChat(¬
+								resultJSON, ¬
+								chatResultPath)
+						end if
 						
 						my logStatus(bridgeHome, ¬
 							"JOB " & jobNumber & ¬
@@ -264,6 +307,16 @@ on runBridge()
 							targetWindowIndex, ¬
 							targetTabIndex, ¬
 							"BRIDGE_RESULT:" & linefeed & chatResultJSON)
+
+						-- Neutralise whatever block is on screen right now.
+						-- Observed live 2026-07-27: while the DOM settles after
+						-- a send, an OLDER assistant message briefly becomes the
+						-- last turn again, and the probe happily re-fired a
+						-- block that had already been dealt with. Re-marking
+						-- after each send closes that window.
+						set lastHandledSignature to ¬
+							my latestBridgeBlockSignature(¬
+								targetWindowIndex, targetTabIndex)
 						
 						set candidateSignature to ""
 						set candidateRequestJSON to ""
@@ -297,137 +350,7 @@ on runBridge()
 	end repeat
 end runBridge
 
--- MARK: - Target selection
-
-on askTarget(configReaderPath)
-	-- Returns {id, root, handshakePath, mode, scope, label}.
-	--
-	-- This is the first thing that happens, before Safari is touched. Bryggan
-	-- used to belong to one repository; it now serves several, so the handover
-	-- has to start by asking WHICH one. Everything downstream - project root,
-	-- handshake, brief, and often the ChatGPT conversation itself - follows
-	-- from the answer.
-	set listing to my readConfig(configReaderPath, {"list-targets"})
-
-	if listing is "" then
-		error "config.json innehåller inga targets."
-	end if
-
-	set targetRecords to my splitText(listing, "|~~|")
-	set targetIds to {}
-	set targetLabels to {}
-
-	repeat with recordText in targetRecords
-		set fieldItems to my splitText(recordText as text, "|~|")
-
-		if (count of fieldItems) is greater than or equal to 2 then
-			set end of targetIds to item 1 of fieldItems
-			set end of targetLabels to item 2 of fieldItems
-		end if
-	end repeat
-
-	if (count of targetLabels) is 0 then
-		error "Kunde inte läsa några targets ur config.json."
-	end if
-
-	set chosenLabels to choose from list targetLabels ¬
-		with prompt "Vad ska ChatGPT ta över?" ¬
-		default items {item 1 of targetLabels} ¬
-		with title bridgeName
-
-	if chosenLabels is false then error number -128
-
-	set chosenLabel to item 1 of chosenLabels
-	set chosenId to ""
-
-	repeat with index from 1 to count of targetLabels
-		if (item index of targetLabels) is chosenLabel then
-			set chosenId to item index of targetIds
-		end if
-	end repeat
-
-	if chosenId is "" then error "Kunde inte matcha valet mot en target."
-
-	set detail to my readConfig(configReaderPath, {"target", chosenId})
-	set detailItems to my splitText(detail, "|~|")
-
-	if (count of detailItems) is less than 9 then
-		error "Ofullständig targetdefinition för " & chosenId & "."
-	end if
-
-	set targetRoot to item 3 of detailItems
-	set handshakePath to item 4 of detailItems
-	set modesText to item 5 of detailItems
-	set askRoot to (item 6 of detailItems is "1")
-
-	set targetConversationURL to item 7 of detailItems
-	set preferredProjectURLFragment to item 8 of detailItems
-	set preferredConversationFragment to item 9 of detailItems
-
-	if askRoot then
-		set targetRoot to my askForRoot(configReaderPath, targetRoot)
-	end if
-
-	set rootVerdict to my readConfig(configReaderPath, {"check-root", targetRoot})
-
-	if rootVerdict does not start with "OK" then
-		error rootVerdict
-	end if
-
-	set chosenMode to ""
-
-	if modesText is not "" then
-		set modeOptions to my splitText(modesText, ",")
-
-		set modeChoice to choose from list modeOptions ¬
-			with prompt "Vilket läge?" ¬
-			default items {item 1 of modeOptions} ¬
-			with title bridgeName
-
-		if modeChoice is false then error number -128
-
-		set chosenMode to item 1 of modeChoice
-	end if
-
-	set scopeReply to display dialog ¬
-		"Kort beskrivning av vad ChatGPT ska göra." & linefeed & ¬
-		"Lämna tomt om du hellre säger det i chatten." & linefeed & linefeed & ¬
-		"Target: " & chosenLabel & linefeed & ¬
-		"Katalog: " & targetRoot ¬
-		default answer "" ¬
-		with title bridgeName ¬
-		buttons {"Avbryt", "Starta"} ¬
-		default button "Starta"
-
-	if button returned of scopeReply is "Avbryt" then error number -128
-
-	return {chosenId, targetRoot, handshakePath, chosenMode, ¬
-		text returned of scopeReply, chosenLabel}
-end askTarget
-
-on askForRoot(configReaderPath, startRoot)
-	-- The free target picks its directory at run time. Loop until the choice
-	-- passes the root guard, so a slip does not end the handover.
-	repeat
-		try
-			set startFolder to POSIX file startRoot as alias
-		on error
-			set startFolder to path to home folder
-		end try
-
-		set chosenFolder to choose folder ¬
-			with prompt "Välj katalogen ChatGPT ska arbeta i:" ¬
-			default location startFolder
-
-		set chosenPath to my removeTrailingSlash(POSIX path of chosenFolder)
-
-		set verdict to my readConfig(configReaderPath, {"check-root", chosenPath})
-
-		if verdict starts with "OK" then return chosenPath
-
-		display alert bridgeName message verdict as warning
-	end repeat
-end askForRoot
+-- MARK: - Config access
 
 on readConfig(configReaderPath, argumentList)
 	set commandText to "/usr/bin/python3 " & quoted form of configReaderPath
@@ -479,17 +402,254 @@ on generateBrief(configReaderPath, targetId, projectRoot, handoverMode, handover
 	end try
 end generateBrief
 
--- MARK: - Handshake
+-- MARK: - Target switching (controller actions)
 
-on buildHandshake(bridgeHome, handshakePath, runnerPath, projectRoot, targetURL, briefText)
-	if my fileExists(handshakePath) then
-		set templateText to my readUTF8File(handshakePath)
-	else
-		set templateText to my fallbackHandshakeTemplate()
+on jsonFieldValue(jsonText, fieldName)
+	-- One string field out of the canonical request. The JSON was already
+	-- parsed and re-serialised by JSON.stringify in the page, so keys are
+	-- double-quoted with no spare whitespace and this stays honest. Anything
+	-- non-trivial goes to Python rather than being parsed in AppleScript.
+	set pythonCode to "import json,sys" & linefeed & ¬
+		"try:" & linefeed & ¬
+		"    d=json.loads(sys.argv[1])" & linefeed & ¬
+		"    v=d.get(sys.argv[2])" & linefeed & ¬
+		"except Exception:" & linefeed & ¬
+		"    v=None" & linefeed & ¬
+		"print('' if v is None else str(v), end='')"
+
+	try
+		return do shell script ¬
+			"/usr/bin/python3 -c " & quoted form of pythonCode & ¬
+			" " & quoted form of jsonText & ¬
+			" " & quoted form of fieldName
+	on error
+		return ""
+	end try
+end jsonFieldValue
+
+on handleSetTarget(requestJSON, configReaderPath, bridgeHome)
+	-- Returns {id, root, handshakePath, label, chatResultJSON}.
+	set requestId to my jsonFieldValue(requestJSON, "id")
+	if requestId is "" then set requestId to "set_target"
+
+	set wantedId to my jsonFieldValue(requestJSON, "target")
+	set wantedRoot to my jsonFieldValue(requestJSON, "root")
+	set wantedMode to my jsonFieldValue(requestJSON, "mode")
+	set wantedScope to my jsonFieldValue(requestJSON, "scope")
+
+	if wantedId is "" then
+		return {"", "", "", "", my controlErrorJSON(requestId, ¬
+			"target saknas. Ange target-id, t.ex. \"messenger\".", ¬
+			my targetMenuText(configReaderPath))}
 	end if
 
-	-- The protocol section is shared by every profile, so it lives in one file
-	-- rather than being copy-pasted into each handshake and drifting.
+	set detail to ""
+
+	try
+		set detail to my readConfig(configReaderPath, {"target", wantedId})
+	end try
+
+	if detail is "" then
+		return {"", "", "", "", my controlErrorJSON(requestId, ¬
+			"okänt target: " & wantedId, ¬
+			my targetMenuText(configReaderPath))}
+	end if
+
+	set detailItems to my splitText(detail, "|~|")
+
+	if (count of detailItems) is less than 9 then
+		return {"", "", "", "", my controlErrorJSON(requestId, ¬
+			"ofullständig targetdefinition för " & wantedId, "")}
+	end if
+
+	set chosenLabel to item 2 of detailItems
+	set chosenRoot to item 3 of detailItems
+	set chosenHandshake to item 4 of detailItems
+	set modesText to item 5 of detailItems
+	set askRoot to (item 6 of detailItems is "1")
+
+	if wantedRoot is not "" then set chosenRoot to wantedRoot
+
+	if askRoot and wantedRoot is "" then
+		return {"", "", "", "", my controlErrorJSON(requestId, ¬
+			"det här läget kräver en katalog. Fråga David vilken, och skicka " & ¬
+			"om med \"root\":\"/absolut/sokvag\".", "")}
+	end if
+
+	set verdict to my readConfig(configReaderPath, {"check-root", chosenRoot})
+
+	if verdict does not start with "OK" then
+		return {"", "", "", "", my controlErrorJSON(requestId, verdict, "")}
+	end if
+
+	-- A target may live in its own ChatGPT conversation; from here on the tab
+	-- matcher should recognise it.
+	set targetConversationURL to item 7 of detailItems
+	set preferredProjectURLFragment to item 8 of detailItems
+	set preferredConversationFragment to item 9 of detailItems
+
+	if modesText is not "" and wantedMode is "" then
+		set wantedMode to item 1 of my splitText(modesText, ",")
+	end if
+
+	set briefText to my generateBrief(configReaderPath, wantedId, ¬
+		chosenRoot, wantedMode, wantedScope)
+
+	set profileText to ""
+
+	if my fileExists(chosenHandshake) then
+		set profileText to my readUTF8File(chosenHandshake)
+		set profileText to my replaceText("{{PROTOCOL}}", "", profileText)
+		set profileText to my replaceText("{{BRIEF}}", briefText, profileText)
+		set profileText to my replaceText("{{BRIDGE_HOME}}", bridgeHome, profileText)
+		set profileText to my replaceText("{{RUNNER_PATH}}", ¬
+			bridgeHome & "/bridge_runner.py", profileText)
+		set profileText to my replaceText("{{PROJECT_ROOT}}", chosenRoot, profileText)
+		set profileText to my replaceText("{{TARGET_URL}}", targetConversationURL, profileText)
+		set profileText to my replaceText("{{VERSION}}", bridgeVersion, profileText)
+	else
+		set profileText to briefText
+	end if
+
+	set resultJSON to "{" & ¬
+		"\"schema_version\":1," & ¬
+		"\"id\":\"" & my jsonEscape(requestId) & "\"," & ¬
+		"\"action\":\"set_target\"," & ¬
+		"\"status\":\"ok\"," & ¬
+		"\"ok\":true," & ¬
+		"\"data\":{" & ¬
+		"\"target\":\"" & my jsonEscape(wantedId) & "\"," & ¬
+		"\"label\":\"" & my jsonEscape(chosenLabel) & "\"," & ¬
+		"\"project_root\":\"" & my jsonEscape(chosenRoot) & "\"," & ¬
+		"\"mode\":\"" & my jsonEscape(wantedMode) & "\"," & ¬
+		"\"briefing\":\"" & my jsonEscape(profileText) & "\"" & ¬
+		"}," & ¬
+		"\"error\":null" & ¬
+		"}"
+
+	my saveTargetState(bridgeHome, wantedId, chosenRoot, chosenHandshake, chosenLabel)
+
+	return {wantedId, chosenRoot, chosenHandshake, chosenLabel, resultJSON}
+end handleSetTarget
+
+on saveTargetState(bridgeHome, targetId, projectRoot, handshakePath, targetLabel)
+	-- The chosen target used to live only in an AppleScript variable, so a
+	-- restart or a crash silently lost it while ChatGPT still believed a project
+	-- was selected - it then sent work jobs that were refused for no reason it
+	-- could see. Persisting it means a restart resumes instead of confusing
+	-- everyone.
+	set statePath to bridgeHome & "/.bridge/state.json"
+
+	set stateJSON to "{" & ¬
+		"\"target\":\"" & my jsonEscape(targetId) & "\"," & ¬
+		"\"root\":\"" & my jsonEscape(projectRoot) & "\"," & ¬
+		"\"handshake\":\"" & my jsonEscape(handshakePath) & "\"," & ¬
+		"\"label\":\"" & my jsonEscape(targetLabel) & "\"" & ¬
+		"}"
+
+	try
+		do shell script "/bin/mkdir -p " & ¬
+			quoted form of (bridgeHome & "/.bridge")
+
+		my writeUTF8FileAtomic(statePath, stateJSON & linefeed)
+	end try
+end saveTargetState
+
+on loadTargetState(bridgeHome)
+	-- Returns {id, root, handshakePath, label}; empty strings when there is
+	-- nothing usable to restore.
+	set statePath to bridgeHome & "/.bridge/state.json"
+
+	if not my fileExists(statePath) then return {"", "", "", ""}
+
+	set readerCode to "import json,sys" & linefeed & ¬
+		"try:" & linefeed & ¬
+		"    d=json.load(open(sys.argv[1],encoding='utf-8'))" & linefeed & ¬
+		"except Exception:" & linefeed & ¬
+		"    d={}" & linefeed & ¬
+		"import os" & linefeed & ¬
+		"root=str(d.get('root') or '')" & linefeed & ¬
+		"if not os.path.isdir(root): d={}" & linefeed & ¬
+		"print('|~|'.join([str(d.get('target') or ''),str(d.get('root') or '')," & ¬
+		"str(d.get('handshake') or ''),str(d.get('label') or '')]), end='')"
+
+	try
+		set stateText to do shell script ¬
+			"/usr/bin/python3 -c " & quoted form of readerCode & ¬
+			" " & quoted form of statePath
+
+		set stateItems to my splitText(stateText, "|~|")
+
+		if (count of stateItems) is greater than or equal to 4 then
+			return stateItems
+		end if
+	end try
+
+	return {"", "", "", ""}
+end loadTargetState
+
+on targetMenuText(configReaderPath)
+	try
+		set listing to my readConfig(configReaderPath, {"list-targets"})
+	on error
+		return ""
+	end try
+
+	set menuText to ""
+	set counter to 0
+
+	repeat with recordText in my splitText(listing, "|~~|")
+		set fieldItems to my splitText(recordText as text, "|~|")
+
+		if (count of fieldItems) is greater than or equal to 2 then
+			set counter to counter + 1
+			set menuText to menuText & counter & ". " & ¬
+				(item 2 of fieldItems) & "  [" & (item 1 of fieldItems) & "]" & linefeed
+		end if
+	end repeat
+
+	return menuText
+end targetMenuText
+
+on noTargetJSON(configReaderPath)
+	return my controlErrorJSON("no-target", ¬
+		"Inget projekt är valt än, så inga filoperationer är tillåtna. " & ¬
+		"Fråga David vilket projekt det gäller och kör set_target först.", ¬
+		my targetMenuText(configReaderPath))
+end noTargetJSON
+
+on controlErrorJSON(requestId, messageText, menuText)
+	return "{" & ¬
+		"\"schema_version\":1," & ¬
+		"\"id\":\"" & my jsonEscape(requestId) & "\"," & ¬
+		"\"action\":\"set_target\"," & ¬
+		"\"status\":\"error\"," & ¬
+		"\"ok\":false," & ¬
+		"\"data\":null," & ¬
+		"\"error\":{" & ¬
+		"\"type\":\"TargetError\"," & ¬
+		"\"message\":\"" & my jsonEscape(messageText) & "\"," & ¬
+		"\"available_targets\":\"" & my jsonEscape(menuText) & "\"" & ¬
+		"}" & ¬
+		"}"
+end controlErrorJSON
+
+on buildBootstrap(bridgeHome, configReaderPath, runnerPath, targetURL, restoredLabel, restoredId)
+	-- The opening message. It does NOT pick a project - it hands ChatGPT the
+	-- menu and tells it to ask David. That is the whole point of the redesign:
+	-- one conversation partner, no macOS dialogs.
+	set templatePath to bridgeHome & "/profiles/_bootstrap.md"
+
+	if my fileExists(templatePath) then
+		set templateText to my readUTF8File(templatePath)
+	else
+		set templateText to "BRYGGAN ÄR ANSLUTEN" & linefeed & linefeed & ¬
+			"Fråga David vilket projekt det gäller och skicka sedan:" & linefeed & ¬
+			"BRIDGE:" & linefeed & ¬
+			"{\"schema_version\":1,\"id\":\"valj\",\"action\":\"set_target\",\"target\":\"<id>\"}" & linefeed & ¬
+			":END:" & linefeed & linefeed & "{{TARGETS}}"
+	end if
+
 	set protocolPath to bridgeHome & "/profiles/_protocol.md"
 	set protocolText to ""
 
@@ -497,30 +657,28 @@ on buildHandshake(bridgeHome, handshakePath, runnerPath, projectRoot, targetURL,
 		set protocolText to my readUTF8File(protocolPath)
 	end if
 
+	set resumeText to ""
+
+	if restoredId is not "" then
+		set resumeText to "Senast valda projekt var **" & restoredLabel & ¬
+			"** [" & restoredId & "] och det är fortfarande aktivt." & linefeed & ¬
+			"Fråga David om han vill fortsätta där eller byta till något annat." & ¬
+			linefeed
+	end if
+
+	set templateText to my replaceText("{{RESUME}}", resumeText, templateText)
+	set templateText to my replaceText("{{TARGETS}}", ¬
+		my targetMenuText(configReaderPath), templateText)
 	set templateText to my replaceText("{{PROTOCOL}}", protocolText, templateText)
-	set templateText to my replaceText("{{BRIEF}}", briefText, templateText)
 	set templateText to my replaceText("{{BRIDGE_HOME}}", bridgeHome, templateText)
 	set templateText to my replaceText("{{RUNNER_PATH}}", runnerPath, templateText)
-	set templateText to my replaceText("{{PROJECT_ROOT}}", projectRoot, templateText)
 	set templateText to my replaceText("{{TARGET_URL}}", targetURL, templateText)
 	set templateText to my replaceText("{{VERSION}}", bridgeVersion, templateText)
 
 	return templateText
-end buildHandshake
+end buildBootstrap
 
-on fallbackHandshakeTemplate()
-	-- Deliberately minimal. The profile handshake is the real prompt; this only
-	-- has to keep the bridge usable if that file is missing.
-	return "BRYGGAN ÄR ANSLUTEN" & linefeed & linefeed & ¬
-		"När en lokal operation behövs ska hela svaret vara exakt en fenced kodruta:" & linefeed & linefeed & ¬
-		"BRIDGE:" & linefeed & ¬
-		"{\"schema_version\":1,\"id\":\"kort-unikt-id\",\"action\":\"exec\",\"argv\":[\"/bin/pwd\"],\"cwd\":\".\"}" & linefeed & ¬
-		":END:" & linefeed & linefeed & ¬
-		"Actions: exec, shell, write_file, replace_in_file, read_file, list_dir, search, stat, ping." & linefeed & linefeed & ¬
-		"{{PROTOCOL}}" & linefeed & linefeed & ¬
-		"Projektrot: {{PROJECT_ROOT}}" & linefeed & linefeed & ¬
-		"{{BRIEF}}"
-end fallbackHandshakeTemplate
+-- MARK: - Handshake
 
 -- MARK: - Retention
 
@@ -1081,18 +1239,63 @@ on waitForPromptBox(targetWindowIndex, targetTabIndex)
 end waitForPromptBox
 
 on sendChatMessage(targetWindowIndex, targetTabIndex, messageText)
-	-- Text is inserted with execCommand('insertText'), the technique ask_llm.py
-	-- settled on for the same composer. The old path set the clipboard and sent
-	-- Cmd+V through System Events, which hijacked whatever David had copied,
-	-- required Safari to be frontmost, raced with him typing, and collided with
-	-- ask_llm.py's own image paste - the clipboard is global across browsers.
+	-- Text goes in via execCommand('insertText'), the technique ask_llm.py settled
+	-- on for the same editor. The old path set the clipboard and sent Cmd+V, which
+	-- hijacked whatever David had copied, needed Safari frontmost, raced with his
+	-- typing, and collided with ask_llm.py's image paste.
 	--
-	-- insertText goes through the same input pipeline a keystroke does, so
-	-- ProseMirror's own handlers still fire and React sees the change.
-
+	-- Retried, because a single miss used to abort the whole handover. Observed
+	-- live 2026-07-27: with an empty composer ChatGPT renders a MICROPHONE where
+	-- the send button goes, so if the text is lost between the readiness check and
+	-- the click there is no button to click and the send fails. Re-inserting and
+	-- trying again costs a second; failing does not.
 	set messagesBefore to my countChatMessages(targetWindowIndex, targetTabIndex)
+	set attemptNumber to 0
 
-	set insertResult to my runJavaScript(¬
+	repeat
+		set attemptNumber to attemptNumber + 1
+
+		set insertResult to my insertComposerText(¬
+			targetWindowIndex, targetTabIndex, messageText)
+
+		if insertResult is "NO_INPUT" then
+			if attemptNumber is greater than or equal to sendAttempts then
+				error "Hittade inte ChatGPTs textruta."
+			end if
+		else if insertResult is "EMPTY" then
+			if attemptNumber is greater than or equal to sendAttempts then
+				error "Texten kom inte in i ChatGPTs textruta."
+			end if
+		else
+			try
+				my waitForComposerReady(targetWindowIndex, targetTabIndex)
+
+				set sendResult to my clickSendButton(¬
+					targetWindowIndex, targetTabIndex)
+
+				if sendResult is "SENT" then
+					my confirmMessageLanded(¬
+						targetWindowIndex, targetTabIndex, messagesBefore)
+					return
+				end if
+			on error sendError
+				if attemptNumber is greater than or equal to sendAttempts then
+					error sendError
+				end if
+			end try
+		end if
+
+		if attemptNumber is greater than or equal to sendAttempts then
+			error "ChatGPTs sändknapp blev inte klickbar efter " & ¬
+				attemptNumber & " försök."
+		end if
+
+		delay 1
+	end repeat
+end sendChatMessage
+
+on insertComposerText(targetWindowIndex, targetTabIndex, messageText)
+	return my runJavaScript(¬
 		targetWindowIndex, ¬
 		targetTabIndex, ¬
 		"(() => {" & ¬
@@ -1117,36 +1320,21 @@ on sendChatMessage(targetWindowIndex, targetTabIndex, messageText)
 		" const landed=(input.value!==undefined?input.value:input.innerText)||'';" & ¬
 		" return landed.length>0?'OK:'+landed.length:'EMPTY';" & ¬
 		"})()")
+end insertComposerText
 
-	if insertResult is "NO_INPUT" then
-		error "Hittade inte ChatGPTs textruta."
-	end if
-
-	if insertResult is "EMPTY" then
-		error "Texten kom inte in i ChatGPTs textruta."
-	end if
-
-	my waitForComposerReady(targetWindowIndex, targetTabIndex)
-
-	set sendResult to my runJavaScript(¬
+on clickSendButton(targetWindowIndex, targetTabIndex)
+	return my runJavaScript(¬
 		targetWindowIndex, ¬
 		targetTabIndex, ¬
 		"(() => {" & ¬
 		my sendButtonPickerJS() & ¬
 		" const b=pickSend();" & ¬
-		" if(!b)return 'NO';" & ¬
-		" if(b.disabled||b.getAttribute('aria-disabled')==='true')return 'NO';" & ¬
+		" if(!b)return 'NO_BUTTON';" & ¬
+		" if(b.disabled||b.getAttribute('aria-disabled')==='true')return 'DISABLED';" & ¬
 		" b.click();" & ¬
 		" return 'SENT';" & ¬
 		"})()")
-
-	if sendResult is not "SENT" then
-		error "ChatGPTs sändknapp blev inte klickbar."
-	end if
-
-	my confirmMessageLanded(¬
-		targetWindowIndex, targetTabIndex, messagesBefore)
-end sendChatMessage
+end clickSendButton
 
 on countChatMessages(targetWindowIndex, targetTabIndex)
 	try
@@ -1311,15 +1499,6 @@ on fileExists(filePath)
 		return exists disk item filePath
 	end tell
 end fileExists
-
-on folderExists(folderPath)
-	try
-		set itemInfo to info for POSIX file folderPath
-		return folder of itemInfo
-	on error
-		return false
-	end try
-end folderExists
 
 on parentDirectory(filePath)
 	set normalizedPath to my removeTrailingSlash(filePath)
