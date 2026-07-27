@@ -80,12 +80,17 @@
       ],
       "send_mode": "button",
       "assistant": [
+        "model-response",
         ".model-response-text"
       ],
       "message_id_attribute": "",
-      "stop": [],
-      "stable_polls": 8,
-      "_note": "Verified live 2026-07-27: full round trip. Input .ql-editor (Quill), send button appears only once text is present, block read back as pre>code, BRIDGE_RESULT parsed intact with no U+00A0. Signature falls back to the turn index (no message-id attribute). No stop selector exists, so stable_polls carries the whole burden of deciding the answer is finished."
+      "stop": [
+        "button[aria-label*=\"Stoppa\"]",
+        "button[aria-label*=\"Stop\"]",
+        "[aria-busy=\"true\"]"
+      ],
+      "stable_polls": 4,
+      "_note": "Verified live 2026-07-27, then explored properly. Gemini DOES have generation signals - the earlier config claimed it had none because Council passes '0' (never streaming) for Gemini and that assumption was copied instead of checked. Measured across a 250-word answer: button[aria-label*=\"Stoppa\"] and [aria-busy=\"true\"] are both 1 while generating and 0 when done, and the thumbs-up/down buttons go 0 -> 4 on completion. David also noted the composer shows a microphone (aria-label=\"Mikrofon\", mat-icon mic) when idle, which is the most robust of the three because it lives in the composer rather than in the answer. This matters: the pre>code block RENDERS BEFORE generation finishes, so without a stop signal the probe can read a half-written block. Selectors use custom ELEMENT names (model-response, structured-content-container, code-block) because every class here is Angular-generated - ng-tns-c1756992085-11 changes between builds. No per-message id exists anywhere in the ancestry, so the signature stays turn-index plus content hash."
     },
     "grok": {
       "active": false,
