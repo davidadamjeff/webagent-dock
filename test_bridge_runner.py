@@ -416,6 +416,61 @@ def config(*args):
     return completed.stdout.decode("utf-8")
 
 
+PROVIDER_IDS = ["chatgpt", "claude", "gemini", "grok", "deepseek",
+                "qwen", "mistral", "kimi", "meta"]
+
+
+@pytest.mark.parametrize("provider_id", PROVIDER_IDS)
+def test_every_provider_resolves_to_fourteen_fields(provider_id):
+    """AppleScript indexes these positionally; a short record errors at startup."""
+    fields = config("provider", provider_id).split("|~|")
+    assert len(fields) == 14, fields
+    assert fields[0] == provider_id
+    assert fields[2], "domain missing"
+    assert fields[6], "input selector missing"
+    assert fields[8], "assistant selector missing"
+    assert fields[11] in ("button", "enter")
+
+
+def test_only_chatgpt_claims_to_be_verified():
+    """Selectors came from Council but were never round-tripped in Bryggan.
+    Anything marked verified must actually have been driven live."""
+    for provider_id in PROVIDER_IDS:
+        verified = config("provider", provider_id).split("|~|")[13]
+        expected = "1" if provider_id == "chatgpt" else "0"
+        assert verified == expected, provider_id
+
+
+def test_kimi_uses_enter_because_it_has_no_send_button():
+    fields = config("provider", "kimi").split("|~|")
+    assert fields[11] == "enter"
+    assert fields[7] == "", "kimi has no send button in Council either"
+
+
+def test_active_provider_defaults_to_chatgpt():
+    assert config("provider").split("|~|")[0] == "chatgpt"
+
+
+def test_broken_config_is_loud():
+    """A dropped comma used to yield an empty target list and a menu-less
+    bootstrap. Verified on a real hand edit 2026-07-27."""
+    import shutil, tempfile
+    source = Path(__file__).with_name("config.json")
+    with tempfile.TemporaryDirectory() as tmp:
+        backup = Path(tmp) / "config.json"
+        shutil.copy(source, backup)
+        try:
+            source.write_text(
+                source.read_text(encoding="utf-8").replace(
+                    '"retention_days": 21,', '"retention_days" 21,', 1),
+                encoding="utf-8")
+            out = config("list-targets")
+            assert out.startswith("CONFIG_ERROR")
+            assert "rad" in out
+        finally:
+            shutil.copy(backup, source)
+
+
 def test_config_lists_targets():
     rows = [r for r in config("list-targets").split("|~~|") if r]
     assert len(rows) >= 3

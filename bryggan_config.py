@@ -63,13 +63,36 @@ FORBIDDEN_ROOTS = {
 }
 
 
+class ConfigError(Exception):
+    """config.json could not be used."""
+
+
 def load() -> Dict[str, Any]:
+    """Read config.json, loudly.
+
+    This used to swallow every error and return {}. A single missing comma then
+    produced an empty target list and a bootstrap prompt with no menu - the
+    bridge looked like it worked and simply had nothing to offer. Verified
+    2026-07-27 on a real hand edit. Fail with the parse position instead.
+    """
+
     try:
         with CONFIG_PATH.open("r", encoding="utf-8") as handle:
             data = json.load(handle)
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    except FileNotFoundError:
+        raise ConfigError("config.json saknas: %s" % CONFIG_PATH)
+    except json.JSONDecodeError as exc:
+        raise ConfigError(
+            "config.json ar inte giltig JSON: rad %d kolumn %d - %s"
+            % (exc.lineno, exc.colno, exc.msg)
+        )
+    except OSError as exc:
+        raise ConfigError("config.json kunde inte lasas: %s" % exc)
+
+    if not isinstance(data, dict):
+        raise ConfigError("config.json maste innehalla ett JSON-objekt")
+
+    return data
 
 
 def expand(value: str, root: Optional[str] = None) -> str:
@@ -91,6 +114,35 @@ def find_target(data: Dict[str, Any], target_id: str) -> Optional[Dict[str, Any]
         if str(target.get("id")) == target_id:
             return target
     return None
+
+
+def providers(data: Dict[str, Any]) -> Dict[str, Any]:
+    raw = data.get("providers")
+    return raw if isinstance(raw, dict) else {}
+
+
+def active_provider_id(data: Dict[str, Any]) -> str:
+    """Which service to drive. active_provider wins; otherwise the first
+    provider flagged active:true; otherwise chatgpt."""
+
+    named = str(data.get("active_provider") or "").strip()
+    table = providers(data)
+
+    if named and named in table:
+        return named
+
+    for key, value in table.items():
+        if isinstance(value, dict) and value.get("active"):
+            return key
+
+    return "chatgpt" if "chatgpt" in table else (next(iter(table), ""))
+
+
+def selector_list(value: Any) -> str:
+    """Join a selector list into one comma-separated CSS group."""
+    if isinstance(value, list):
+        return ",".join(str(item) for item in value if str(item).strip())
+    return str(value or "")
 
 
 def check_root(path_text: str) -> str:
@@ -129,7 +181,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--root", default=None)
     args = parser.parse_args(argv)
 
-    data = load()
+    try:
+        data = load()
+    except ConfigError as exc:
+        sys.stderr.write(str(exc) + "\n")
+        sys.stdout.write("CONFIG_ERROR" + FIELD + str(exc))
+        return 3
+
     command = args.command
 
     if command == "chat":
@@ -139,6 +197,51 @@ def main(argv: Optional[List[str]] = None) -> int:
             str(chat.get("project_fragment") or ""),
             str(chat.get("conversation_fragment") or ""),
         ])
+        return 0
+
+    if command == "provider":
+        table = providers(data)
+        wanted = args.value or active_provider_id(data)
+        entry = table.get(wanted)
+
+        if not isinstance(entry, dict):
+            sys.stderr.write("unknown provider: %s\n" % wanted)
+            return 1
+
+        emit([
+            wanted,
+            str(entry.get("label") or wanted),
+            str(entry.get("domain") or ""),
+            expand(entry.get("conversation_url") or entry.get("url") or ""),
+            str(entry.get("project_fragment") or ""),
+            str(entry.get("conversation_fragment") or ""),
+            selector_list(entry.get("input")),
+            selector_list(entry.get("send")),
+            selector_list(entry.get("assistant")),
+            str(entry.get("message_id_attribute") or ""),
+            selector_list(entry.get("stop")),
+            str(entry.get("send_mode") or "button"),
+            str(entry.get("stable_polls") or 4),
+            "1" if entry.get("verified") else "0",
+        ])
+        return 0
+
+    if command == "list-providers":
+        table = providers(data)
+        active = active_provider_id(data)
+        rows = []
+
+        for key, entry in table.items():
+            if not isinstance(entry, dict):
+                continue
+            rows.append(FIELD.join([
+                key,
+                str(entry.get("label") or key),
+                "1" if key == active else "0",
+                "1" if entry.get("verified") else "0",
+            ]))
+
+        emit(rows, RECORD)
         return 0
 
     if command == "retention":
