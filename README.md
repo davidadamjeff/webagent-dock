@@ -24,7 +24,7 @@ Bryggan/
   test_bridge_runner.py    pytest suite
   profiles/
     _protocol.md           protocol + actions, shared by every handshake
-    peroptyx/{handshake.md,brief.py}
+    bryggan/{handshake.md,brief.py}
     messenger/{handshake.md,brief.py}
     free/{handshake.md,brief.py}
   .bridge/                 audit trail for ALL targets (gitignored)
@@ -55,8 +55,11 @@ generic.
 
 ### The three that ship
 
-- **peroptyx** — Maps Search assessment. Brief reads the workflow state: active
-  task, which mandatory artifacts exist, unconfirmed gate checks, next step.
+- **bryggan** — Bryggan itself. Brief carries git state, the provider table, the
+  test count, and the traps this codebase has already sprung: the MacRoman/BOM
+  problem, osacompile not catching undeclared variables, `contains ""` being
+  false, and Council's streaming assumptions. It also warns that you are editing
+  the bridge while the bridge is running.
 - **messenger** — iMessage exports. Brief lists existing exports per person, the
   most active threads in `chat.db`, and the `messages_query.py` command shapes.
 - **free** — pick any folder, describe the job yourself. Brief just orients:
@@ -74,7 +77,7 @@ project this is about. You only ever talk to one thing.
 
 ```text
 Hej David! Vilket projekt vill du arbeta med?
-  Peroptyx - Maps Search assessment [peroptyx]
+  Bryggan - arbeta på bryggan sjalv [bryggan]
   Messenger-export - iMessage-historik [messenger]
   Fritt - jag väljer katalog och beskriver själv [free]
 ```
@@ -145,7 +148,7 @@ that wrong matters, because the code block renders *before* generation finishes.
 - `allow_outside_project: true` lifts that; `allow_shell: true` separately
   unlocks shell syntax. They used to be one flag, which meant a routine
   `grep | head` disarmed every path check.
-- The runner refuses `/`, `/Users`, `$HOME`, `$HOME/Library`, `/Volumes`,
+- The runner refuses `/`, `/Users`, `$HOME/Library`, `/Volumes`,
   `/System` and anything shallower than three path components. There is no
   marker-file requirement any more: `messenger-skill` has no `AGENTS.md`, and a
   rule you must remember for every new folder is a rule you forget once.
