@@ -127,6 +127,10 @@ SHELL_RISK_PATTERN = re.compile(
 # every future folder is a rule you forget exactly once. The real risk was never
 # a missing marker; it is a mistyped or over-broad root handing the assistant the
 # whole machine. So: any directory is acceptable EXCEPT the ones below.
+# NOTE: the home folder is deliberately ALLOWED as a project root on
+# David's request. That is a wide grant - everything under ~ becomes
+# reachable, including ~/Library, Messages, keys and browser profiles -
+# so the remaining entries only stop the genuinely catastrophic ones.
 FORBIDDEN_ROOTS = frozenset(
     str(path)
     for path in (
@@ -140,7 +144,6 @@ FORBIDDEN_ROOTS = frozenset(
         Path("/etc"),
         Path("/var"),
         Path("/tmp"),
-        Path.home(),
         Path.home() / "Library",
     )
 )

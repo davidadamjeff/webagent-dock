@@ -47,6 +47,10 @@ ICLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs"
 # Roots that must never become a project root. A typo in the folder picker
 # should not hand ChatGPT the whole machine. iCloud Drive itself is allowed on
 # purpose - that is where Bryggan lives and the "free" target starts.
+# NOTE: the home folder is deliberately ALLOWED as a project root on
+# David's request. That is a wide grant - everything under ~ becomes
+# reachable, including ~/Library, Messages, keys and browser profiles -
+# so the remaining entries only stop the genuinely catastrophic ones.
 FORBIDDEN_ROOTS = {
     Path("/"),
     Path("/Users"),
@@ -58,7 +62,6 @@ FORBIDDEN_ROOTS = {
     Path("/etc"),
     Path("/var"),
     Path("/tmp"),
-    Path.home(),
     Path.home() / "Library",
 }
 

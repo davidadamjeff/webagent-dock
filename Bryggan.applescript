@@ -177,6 +177,13 @@ on runBridge()
 	set candidateStableCount to 0
 	
 	set lastInvalidProbeKey to ""
+	-- Declared here, with the loop's other locals. It was previously only ever
+	-- assigned INSIDE the loop, so the first job raised "Variabeln
+	-- lastBlockWasRejected ar inte definierad" (-2753) and the listener stopped
+	-- processing while still logging heartbeats - alive-looking and useless.
+	-- AppleScript catches this at runtime, not at compile time, which is why
+	-- osacompile stayed green.
+	set lastBlockWasRejected to false
 	
 	repeat
 		try
@@ -220,6 +227,23 @@ on runBridge()
 					my logStatus(bridgeHome, ¬
 						"PROBE_INVALID_JSON | " & probeError & ¬
 						" | archived=" & invalidArchive)
+					
+					-- Tell the model. Archiving and logging in silence is a hang
+					-- it cannot diagnose: it waits for a result to a request it
+					-- does not know was malformed.
+					set lastBlockWasRejected to true
+					
+					my sendChatMessage(¬
+						targetWindowId, ¬
+						targetTabIndex, ¬
+						"BRIDGE_RESULT:" & linefeed & ¬
+						my rejectedBlockJSON(probeError, ¬
+							my bridgeStateField(jobNumber, targetId, ¬
+								my protocolReminderText(jobNumber, true))))
+					
+					set lastHandledSignature to ¬
+						my latestBridgeBlockSignature(¬
+							targetWindowId, targetTabIndex)
 				end if
 				
 				set candidateSignature to ""

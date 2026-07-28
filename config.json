@@ -229,20 +229,17 @@
   },
   "targets": [
     {
-      "id": "peroptyx",
-      "label": "Peroptyx - Maps Search assessment",
-      "root": "{icloud}/Peroptyx",
-      "handshake": "profiles/peroptyx/handshake.md",
+      "id": "bryggan",
+      "label": "Bryggan - arbeta pa bryggan sjalv",
+      "root": "{bryggan}",
+      "handshake": "profiles/bryggan/handshake.md",
       "brief": [
         "/usr/bin/python3",
-        "{bryggan}/profiles/peroptyx/brief.py",
+        "{bryggan}/profiles/bryggan/brief.py",
         "--root",
         "{root}"
       ],
-      "modes": [
-        "live",
-        "simulator"
-      ]
+      "modes": []
     },
     {
       "id": "messenger",

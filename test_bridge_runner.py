@@ -378,7 +378,7 @@ def test_prune_removes_old_sessions_only(project):
 # -------------------------------------------------------------------- brief
 
 
-@pytest.mark.parametrize("profile", ["peroptyx", "messenger", "free"])
+@pytest.mark.parametrize("profile", ["bryggan", "messenger", "free"])
 def test_every_profile_brief_survives_a_nonsense_root(profile, tmp_path):
     """A brief must never crash - it runs exactly when things are going badly."""
     completed = subprocess.run(
@@ -390,7 +390,7 @@ def test_every_profile_brief_survives_a_nonsense_root(profile, tmp_path):
     assert "Bryggan" in completed.stdout.decode("utf-8")
 
 
-@pytest.mark.parametrize("profile", ["peroptyx", "messenger", "free"])
+@pytest.mark.parametrize("profile", ["bryggan", "messenger", "free"])
 def test_every_profile_brief_stays_small(profile):
     completed = subprocess.run(
         [sys.executable, str(PROFILES / profile / "brief.py"), "--json"],
@@ -400,7 +400,7 @@ def test_every_profile_brief_stays_small(profile):
     assert payload["bytes"] < 14_000
 
 
-@pytest.mark.parametrize("profile", ["peroptyx", "messenger", "free"])
+@pytest.mark.parametrize("profile", ["bryggan", "messenger", "free"])
 def test_every_profile_has_a_handshake_with_the_shared_protocol(profile):
     template = (PROFILES / profile / "handshake.md").read_text(encoding="utf-8")
     for placeholder in ("{{PROTOCOL}}", "{{BRIEF}}", "{{PROJECT_ROOT}}"):
@@ -574,10 +574,10 @@ def test_config_lists_targets():
     rows = [r for r in config("list-targets").split("|~~|") if r]
     assert len(rows) >= 3
     ids = [r.split("|~|")[0] for r in rows]
-    assert {"peroptyx", "messenger", "free"} <= set(ids)
+    assert {"bryggan", "messenger", "free"} <= set(ids)
 
 
-@pytest.mark.parametrize("target_id", ["peroptyx", "messenger", "free"])
+@pytest.mark.parametrize("target_id", ["bryggan", "messenger", "free"])
 def test_every_target_resolves_to_nine_fields(target_id):
     """AppleScript indexes these positionally; a short record is a crash."""
     fields = config("target", target_id).split("|~|")
@@ -586,9 +586,20 @@ def test_every_target_resolves_to_nine_fields(target_id):
     assert Path(fields[3]).is_file(), "handshake missing: %s" % fields[3]
 
 
-@pytest.mark.parametrize("bad", ["/", "/Users", "/Volumes", str(Path.home())])
+@pytest.mark.parametrize("bad", ["/", "/Users", "/Volumes", "/System",
+                                 str(Path.home() / "Library")])
 def test_config_refuses_broad_roots(bad):
     assert config("check-root", bad).startswith("REFUSED")
+
+
+def test_home_is_allowed_on_purpose():
+    """David asked for the home folder to be usable as a project root.
+
+    It is a wide grant - everything under ~ becomes reachable, including
+    ~/Library, Messages, keys and browser profiles - so it is asserted here
+    rather than left to look like an oversight if someone reads the guard list.
+    """
+    assert config("check-root", str(Path.home())) == "OK"
 
 
 def test_config_accepts_a_real_project():
