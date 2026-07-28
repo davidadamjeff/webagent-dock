@@ -611,7 +611,7 @@ def test_runner_refuses_a_broad_root(tmp_path):
     request = tmp_path / "r.json"
     request.write_text(json.dumps(req(action="ping")), encoding="utf-8")
     completed = subprocess.run(
-        [sys.executable, str(RUNNER), "--project-root", str(Path.home()),
+        [sys.executable, str(RUNNER), "--project-root", "/Users",
          "--request-file", str(request)],
         stdout=subprocess.PIPE, check=False,
     )
