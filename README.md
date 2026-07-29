@@ -67,6 +67,19 @@ generic.
 
 ## Start
 
+**Double-click `Starta Bryggan.command`**, or from a terminal:
+
+```bash
+osascript ~/Library/Mobile\ Documents/com~apple~CloudDocs/Bryggan/Bryggan.applescript
+```
+
+> **Never open `Bryggan.applescript` in Script Editor.** It guesses the character
+> encoding, guesses MacRoman, and saves it back as MacRoman without the BOM. That
+> breaks every continuation glyph *and* strips comments: observed 2026-07-28, 157
+> comment lines became 41 and the file stopped compiling with "Expected
+> expression but found unknown token". `osascript` reads UTF-8 correctly and never
+> writes to the file. If it happens anyway: `git checkout -- Bryggan.applescript`.
+
 ```bash
 osascript ~/Library/Mobile\ Documents/com~apple~CloudDocs/Bryggan/Bryggan.applescript
 ```
