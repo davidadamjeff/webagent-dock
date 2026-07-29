@@ -28,6 +28,10 @@ ACTIONS
 - shell           - endast när pipes eller redirect verkligen behövs, och
                     kräver "allow_shell": true.
 - ping            - kontrollera att bryggan lever.
+- shutdown        - stänger bryggan. Skicka den när David ber om att avsluta
+                    ("stäng bryggan", "avsluta bryggan", "vi är klara").
+                    Loggfönstret stängs och lyssnaren avslutas; Safari-fliken
+                    lämnas orörd. Inga fler jobb går fram efter den.
 
 REGLER
 

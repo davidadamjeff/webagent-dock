@@ -57,6 +57,7 @@ property maxChatResultCharacters : 24000
 property bridgeRetentionDays : 21
 property sendAttempts : 3
 property debugLogging : false
+property logTerminalWindowId : 0
 
 -- Provider selectors, filled from config.json by loadProvider(). Defaults are
 -- ChatGPT's, so a missing provider entry degrades to what was already verified
@@ -184,6 +185,7 @@ on runBridge()
 	-- AppleScript catches this at runtime, not at compile time, which is why
 	-- osacompile stayed green.
 	set lastBlockWasRejected to false
+	set shutdownRequested to false
 	
 	repeat
 		try
@@ -282,7 +284,16 @@ on runBridge()
 						
 						set requestedAction to my jsonFieldValue(candidateRequestJSON, "action")
 						
-						if requestedAction is "set_target" then
+						if requestedAction is "shutdown" then
+							my logStatus(bridgeHome, "SHUTDOWN | Begard av modellen")
+							
+							set chatResultJSON to my handleShutdown(¬
+								candidateRequestJSON, ¬
+								my bridgeStateField(jobNumber, targetId, ""))
+							
+							set shutdownRequested to true
+							
+						else if requestedAction is "set_target" then
 							set switchResult to my handleSetTarget(candidateRequestJSON, ¬
 								configReaderPath, ¬
 								bridgeHome)
@@ -334,6 +345,8 @@ on runBridge()
 						
 						set lastHandledSignature to my latestBridgeBlockSignature(targetWindowId, targetTabIndex)
 						
+						if shutdownRequested then exit repeat
+						
 						set candidateSignature to ""
 						set candidateRequestJSON to ""
 						set candidateRawBlock to ""
@@ -362,9 +375,48 @@ on runBridge()
 			delay 1
 		end try
 		
+		if shutdownRequested then exit repeat
+		
 		delay pollDelaySeconds
 	end repeat
+	
+	my logStatus(bridgeHome, "SHUTDOWN | Stanger loggfonstret och avslutar")
+	my stopStrayTails(bridgeHome)
+	my closeLogTerminal()
+	
+	display notification "Bryggan avslutad." with title bridgeName
 end runBridge
+
+-- MARK: - Shutdown
+
+on handleShutdown(requestJSON, bridgeState)
+	-- A controller action, like set_target: it ends the session rather than
+	-- doing work in a project, so the runner is the wrong place for it.
+	--
+	-- The confirmation is sent BEFORE anything is torn down. Quitting first
+	-- would leave the model waiting for a result that can no longer arrive,
+	-- which is the same silent hang that BlockRejected exists to prevent.
+	set requestId to my jsonFieldValue(requestJSON, "id")
+	if requestId is "" then set requestId to "shutdown"
+	
+	set reasonText to my jsonFieldValue(requestJSON, "reason")
+	
+	return "{" & ¬
+		"\"schema_version\":1," & ¬
+		"\"id\":\"" & my jsonEscape(requestId) & "\"," & ¬
+		"\"action\":\"shutdown\"," & ¬
+		"\"status\":\"ok\"," & ¬
+		"\"ok\":true," & ¬
+		"\"data\":{" & ¬
+		"\"message\":\"Bryggan stanger nu. Loggfonstret stangs och lyssnaren avslutas. " & ¬
+		"Safari-fliken lamnas orord, sa konversationen finns kvar. " & ¬
+		"Starta om med Starta Bryggan.command nar du vill fortsatta.\"," & ¬
+		"\"reason\":\"" & my jsonEscape(reasonText) & "\"" & ¬
+		"}," & ¬
+		"\"error\":null," & ¬
+		bridgeState & ¬
+		"}"
+end handleShutdown
 
 -- MARK: - Talking back to the model
 
@@ -1689,9 +1741,36 @@ on openLogTerminal(auditRoot)
 	
 	tell application "Terminal"
 		activate
-		do script terminalCommand
+		set logTab to do script terminalCommand
+		
+		try
+			set logTerminalWindowId to id of (first window whose tabs contains logTab)
+		on error
+			set logTerminalWindowId to 0
+		end try
 	end tell
 end openLogTerminal
+
+on closeLogTerminal()
+	-- Close only the window Bryggan opened. Other Terminal windows are the
+	-- user's own and are left alone.
+	if logTerminalWindowId is 0 then return
+	
+	try
+		tell application "Terminal"
+			close (every window whose id is logTerminalWindowId) saving no
+		end tell
+	end try
+end closeLogTerminal
+
+on stopStrayTails(auditRoot)
+	-- The tail -f dies with its window, but if the window was detached or moved
+	-- the process would linger and keep a file handle on the logs.
+	try
+		do shell script "/usr/bin/pkill -f " & ¬
+			quoted form of ("tail -n 100 -f " & auditRoot & "/.bridge/controller.log")
+	end try
+end stopStrayTails
 
 on logDebug(auditRoot, messageText)
 	-- Tab lookup accounted for 150 of 379 controller lines. Useful while chasing

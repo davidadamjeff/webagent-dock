@@ -2160,7 +2160,9 @@ def handle_request(
 
     if action not in ACTION_HANDLERS:
         raise BridgeError(
-            "unsupported action: %s. Available: %s"
+            "unsupported action: %s. Available: %s. Note that set_target and "
+            "shutdown are handled by the controller, not by this runner - if one "
+            "reached here the controller did not intercept it."
             % (action, ", ".join(sorted(ACTION_HANDLERS)))
         )
 
