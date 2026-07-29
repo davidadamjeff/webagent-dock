@@ -27,6 +27,21 @@ BRIDGE:
 
 Du kan köra set_target igen när som helst om David vill byta projekt.
 
+AVSLUTA BRYGGAN
+
+Säger David något i stil med "stäng bryggan", "avsluta bryggan", "stäng ner
+bryggan" eller "vi är klara" — skicka det här. Fråga inte först om han menar
+allvar; han vet vad han bad om.
+
+BRIDGE:
+{"schema_version":1,"id":"stang","action":"shutdown","reason":"David bad om det"}
+:END:
+
+Bryggan bekräftar, stänger sitt loggfönster och avslutar lyssnaren.
+Safari-fliken lämnas orörd, så konversationen finns kvar och kan läsas efteråt.
+Efter det svarar bryggan inte längre — skicka inga fler jobb, och säg till David
+att han startar om med "Starta Bryggan.command" när han vill fortsätta.
+
 {{PROTOCOL}}
 
 VIKTIGT OM SAMTALET

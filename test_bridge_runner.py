@@ -570,6 +570,28 @@ def test_small_logs_are_left_alone(tmp_path):
     assert log.read_text(encoding="utf-8") == "short\n"
 
 
+def test_bootstrap_tells_the_model_it_can_shut_bryggan_down():
+    """The model can only offer what the first prompt told it about."""
+    boot = (Path(__file__).parent / "profiles" / "_bootstrap.md").read_text(encoding="utf-8")
+    assert '"action":"shutdown"' in boot
+    for phrase in ("stäng bryggan", "avsluta bryggan"):
+        assert phrase in boot.lower(), phrase
+    assert "Safari-fliken lämnas orörd" in boot
+
+
+def test_protocol_lists_shutdown_as_an_action():
+    protocol = (Path(__file__).parent / "profiles" / "_protocol.md").read_text(encoding="utf-8")
+    assert "shutdown" in protocol
+
+
+def test_shutdown_is_a_controller_action_not_a_runner_one(project):
+    """It ends the session rather than doing work in a project, so the runner
+    must refuse it - and say clearly that the controller should have caught it."""
+    out = run_request(project, req(action="shutdown"))
+    assert out["ok"] is False
+    assert "controller" in out["error"]["message"]
+
+
 def test_config_lists_targets():
     rows = [r for r in config("list-targets").split("|~~|") if r]
     assert len(rows) >= 3
