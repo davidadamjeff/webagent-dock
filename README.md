@@ -1,91 +1,98 @@
 # WebAgent Dock
 
-> A local bridge that lets AI web apps like ChatGPT and Gemini read and edit files and run commands on your Mac.
+> Turn AI web apps into workspace-scoped agents on your Mac.
 
-WebAgent Dock turns a browser-based AI conversation into a deliberately started,
-workspace-scoped agent session. It watches for structured requests in Safari,
-runs them locally, returns the result to the chat, and saves an audit trail.
+WebAgent Dock is a local, auditable bridge for AI web apps such as ChatGPT and Gemini. Start it deliberately from your Mac, choose a workspace, and the AI can read and edit files or run commands inside that workspace.
 
-It is an unofficial, local-only integration. Browser UI changes can break a
-provider adapter, and you should review the terms of any AI service you connect.
+It is for people who want the hands-on workflow of a coding agent while using an AI service in Safari.
 
-## What it does
+## At a glance
 
-- Connects a Safari tab for ChatGPT, Gemini, Meta AI and experimental adapters.
-- Lets the AI inspect and edit files, search a workspace, and run commands.
-- Keeps paths inside the selected workspace by default.
-- Records each job locally under `.bridge/` for review.
-- Lets you create profiles and add workspaces without editing the controller.
+- **Local-first:** the bridge runs on your Mac; there is no hosted relay.
+- **Workspace-scoped:** file access and command working directories stay inside the folder you selected.
+- **Auditable:** every structured request and result is saved locally.
+- **Customizable:** define named workspaces and copy a profile for a new workflow—without editing the Safari controller.
+- **Deliberate:** normal chat does nothing. A local action requires a marked, structured request.
+
+> [!WARNING]
+> This project gives a web-based AI the ability to act on files and commands on your machine. Use a dedicated workspace, review what you connect, and never point it at secrets or private archives you would not share with that AI provider.
 
 ## Quick start
 
-Requirements: macOS, Safari, Python 3.9+, and Safari’s **Develop → Allow
-JavaScript from Apple Events** setting. Grant the launcher Accessibility access
-when macOS asks.
+**Requirements:** macOS, Safari, Python 3.9+, and an account with a supported AI web app. In Safari, enable **Develop → Allow JavaScript from Apple Events**. macOS will also ask for Accessibility permission for the launcher.
 
 ```bash
-git clone https://github.com/YOUR-USER/webagent-dock.git
+git clone https://github.com/davidadamjeff/webagent-dock.git
 cd webagent-dock
 python3 webagent_dock.py init
 python3 webagent_dock.py doctor
 open "Start WebAgent Dock.command"
 ```
 
-Open a supported AI web app in Safari before starting. The AI will ask which
-workspace to use. Choose **Choose a workspace** and provide an absolute folder
-path, or add a named one first:
+Open ChatGPT, Gemini, or another configured service in Safari before launching. The AI will ask which workspace to use. Choose **Choose a workspace** and give it an absolute path, or add a reusable workspace first:
 
 ```bash
 python3 webagent_dock.py add-workspace "My project" ~/Code/my-project
 ```
 
+## How it works
+
+```text
+AI web app in Safari
+        ↓ structured request
+WebAgent Dock controller
+        ↓ validated local action
+Selected workspace on your Mac
+        ↑ result + local audit trail
+```
+
+The controller only runs a request when the AI’s latest response contains a valid `BRIDGE:` block. It validates that request, invokes the local runner, and posts the result back to the same conversation.
+
+## What the AI can do
+
+Within the selected workspace, it can:
+
+- inspect folders and files;
+- search project content;
+- make narrow or whole-file edits;
+- run non-interactive commands and tests; and
+- return results to the browser conversation.
+
+Shell syntax and access outside the workspace are explicit exceptions, not defaults. The home directory, system directories, and volumes cannot be used as workspace roots.
+
 ## Make it yours
 
-Your personal settings live in `config.local.json`, which is ignored by Git.
-The shared `config.json` is a safe starter configuration.
-
-Create a profile when you want different instructions or a custom project brief:
+Your personal configuration lives in `config.local.json`, which is ignored by Git. Create named workspaces and copy the generic profile for a custom workflow:
 
 ```bash
 python3 webagent_dock.py create-profile research
-python3 webagent_dock.py add-workspace "Notes" ~/Documents/notes --profile research
+python3 webagent_dock.py add-workspace "Research notes" ~/Documents/notes --profile research
 ```
 
-A profile is just a folder under `profiles/` containing a `handshake.md` and
-optional `brief.py`. Start with the generated copy, then edit its instructions.
-See [creating profiles](docs/creating-profiles.md).
+A profile is a small folder under `profiles/` containing:
 
-## Safety model
+- `handshake.md` — instructions sent to the AI after a workspace is selected;
+- `brief.py` — optional context generator; and
+- `profile.json` — human-readable metadata.
 
-WebAgent Dock is powerful: a web AI can ask to edit files and run programs. It
-is intended for one person using their own machine, with a workspace selected
-deliberately for each session.
+Read [Creating profiles](docs/creating-profiles.md) for the full guide.
 
-- The home directory, system directories and volumes cannot be selected as a
-  workspace root.
-- File operations and command working directories stay inside that workspace.
-- Shell syntax and outside-workspace access require explicit request flags.
-- Every job is recorded locally; do not commit `.bridge/`.
+## Supported services
 
-Do not point it at folders containing secrets or data you would not want sent to
-the connected AI service. Read the full [security notes](docs/security.md)
-before enabling broad permissions.
+The included configuration has adapters for ChatGPT, Gemini, Meta AI, Claude, Grok, DeepSeek, Qwen, Mistral, and Kimi. Browser automation is inherently fragile; only adapters marked `verified: true` in `config.json` have completed a real end-to-end test. If a service changes its UI, update the selectors and test the full round trip before relying on it.
 
-## Project layout
+## Privacy and safety
 
-```text
-WebAgent Dock/
-  Bryggan.applescript       Safari controller (legacy filename)
-  bridge_runner.py          validated local action runner
-  bryggan_config.py         configuration reader (legacy filename)
-  webagent_dock.py          init, profile, workspace and doctor helper
-  config.json               public defaults
-  config.local.json         your private settings (ignored)
-  profiles/                 reusable AI workflows
-  docs/                     extension and safety guides
-```
+WebAgent Dock is not an operating-system sandbox. It is designed for one person present at their own Mac.
 
-## Verification
+- The connected AI provider receives whatever workspace content and command output the conversation requests.
+- The bridge keeps a local `.bridge/` audit trail, which can itself contain sensitive filenames and output.
+- Do not commit `.bridge/` or `config.local.json`.
+- Check the terms and privacy policy of each connected AI service.
+
+Read the complete [security notes](docs/security.md) before using it with real work.
+
+## Development
 
 ```bash
 python3 -m pytest . -q
@@ -93,10 +100,10 @@ python3 bridge_runner.py --self-test
 osacompile -o /tmp/webagent-dock.scpt Bryggan.applescript
 ```
 
+The Safari controller and configuration reader retain legacy filenames while the project transitions from its original internal name. They are part of the public interface only through the launcher and configuration helper above.
+
 ## Contributing
 
-Provider selectors are intentionally data-driven in `config.json`. If a web app
-changes, add or update its selectors, mark it unverified until a full real
-round-trip has been tested, and include a regression test where possible.
+Contributions are welcome, especially provider-adapter fixes, clearer setup guides, and small reusable profiles. Keep changes local-first, conservative by default, and covered by a test where practical.
 
-WebAgent Dock is released under the [MIT License](LICENSE).
+Licensed under [MIT](LICENSE).
