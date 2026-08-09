@@ -1,6 +1,6 @@
 # WebAgent Dock
 
-> Turn AI web apps into workspace-scoped agents on your Mac.
+> Give your favorite AI (like ChatGPT or Gemini) access to your local system while saving your Codex and Cowork.
 
 WebAgent Dock is a local, auditable bridge for AI web apps such as ChatGPT and Gemini. Start it deliberately from your Mac, choose a workspace, and the AI can read and edit files or run commands inside that workspace.
 
