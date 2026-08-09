@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Read config.json on behalf of Bryggan.applescript.
+"""Read WebAgent Dock configuration on behalf of the Safari controller.
 
 WHY A HELPER
 ------------
@@ -41,16 +41,14 @@ FIELD = "|~|"
 RECORD = "|~~|"
 
 HERE = Path(__file__).resolve().parent
-CONFIG_PATH = HERE / "config.json"
+DEFAULT_CONFIG_PATH = HERE / "config.json"
+LOCAL_CONFIG_PATH = HERE / "config.local.json"
 ICLOUD = Path.home() / "Library/Mobile Documents/com~apple~CloudDocs"
 
 # Roots that must never become a project root. A typo in the folder picker
 # should not hand ChatGPT the whole machine. iCloud Drive itself is allowed on
-# purpose - that is where Bryggan lives and the "free" target starts.
-# NOTE: the home folder is deliberately ALLOWED as a project root on
-# David's request. That is a wide grant - everything under ~ becomes
-# reachable, including ~/Library, Messages, keys and browser profiles -
-# so the remaining entries only stop the genuinely catastrophic ones.
+# purpose. The home directory is forbidden: choosing it would give a web AI
+# access to browser profiles, messages and other personal data.
 FORBIDDEN_ROOTS = {
     Path("/"),
     Path("/Users"),
@@ -62,12 +60,23 @@ FORBIDDEN_ROOTS = {
     Path("/etc"),
     Path("/var"),
     Path("/tmp"),
+    Path.home(),
     Path.home() / "Library",
 }
 
 
 class ConfigError(Exception):
     """config.json could not be used."""
+
+
+def config_path() -> Path:
+    """Prefer a private local configuration without making it required."""
+    override = os.environ.get("WEBAGENT_DOCK_CONFIG", "").strip()
+    if override:
+        return Path(override).expanduser()
+    if LOCAL_CONFIG_PATH.is_file():
+        return LOCAL_CONFIG_PATH
+    return DEFAULT_CONFIG_PATH
 
 
 def load() -> Dict[str, Any]:
@@ -79,21 +88,22 @@ def load() -> Dict[str, Any]:
     2026-07-27 on a real hand edit. Fail with the parse position instead.
     """
 
+    path = config_path()
     try:
-        with CONFIG_PATH.open("r", encoding="utf-8") as handle:
+        with path.open("r", encoding="utf-8") as handle:
             data = json.load(handle)
     except FileNotFoundError:
-        raise ConfigError("config.json saknas: %s" % CONFIG_PATH)
+        raise ConfigError("configuration file is missing: %s" % path)
     except json.JSONDecodeError as exc:
         raise ConfigError(
-            "config.json ar inte giltig JSON: rad %d kolumn %d - %s"
+            "configuration is not valid JSON: line %d column %d - %s"
             % (exc.lineno, exc.colno, exc.msg)
         )
     except OSError as exc:
-        raise ConfigError("config.json kunde inte lasas: %s" % exc)
+        raise ConfigError("configuration could not be read: %s" % exc)
 
     if not isinstance(data, dict):
-        raise ConfigError("config.json maste innehalla ett JSON-objekt")
+        raise ConfigError("configuration must contain a JSON object")
 
     return data
 
@@ -178,7 +188,7 @@ def emit(parts: List[str], separator: str = FIELD) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Bryggan config reader")
+    parser = argparse.ArgumentParser(description="WebAgent Dock configuration reader")
     parser.add_argument("command")
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("--root", default=None)

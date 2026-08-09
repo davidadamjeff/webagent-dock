@@ -37,12 +37,12 @@
 
 use scripting additions
 
-property bridgeName : "Bryggan"
-property bridgeVersion : "5.0"
+property bridgeName : "WebAgent Dock"
+property bridgeVersion : "0.1"
 
 -- Set from config.json by askTarget(). A hardcoded conversation id is stale the
 -- moment a new conversation is started, and it fails at the worst possible time.
-property defaultBridgeHome : "/Users/david/Library/Mobile Documents/com~apple~CloudDocs/Bryggan"
+property defaultBridgeHome : ""
 
 property fallbackConversationURL : "https://chatgpt.com/"
 property targetConversationURL : "https://chatgpt.com/"
@@ -661,7 +661,7 @@ on handleSetTarget(requestJSON, configReaderPath, bridgeHome)
 	
 	if wantedId is "" then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
-			"target saknas. Ange target-id, t.ex. \"messenger\".", my targetMenuText(configReaderPath))}
+			"Workspace id is missing. Choose an item from the workspace list.", my targetMenuText(configReaderPath))}
 	end if
 	
 	set detail to ""

@@ -1,0 +1,6 @@
+{
+  "id": "free",
+  "name": "Workspace",
+  "permissions": ["read", "write", "exec"],
+  "description": "Generic workspace orientation and cautious editing instructions."
+}
