@@ -378,7 +378,7 @@ def test_prune_removes_old_sessions_only(project):
 # -------------------------------------------------------------------- brief
 
 
-@pytest.mark.parametrize("profile", ["bryggan", "messenger", "free"])
+@pytest.mark.parametrize("profile", ["free"])
 def test_every_profile_brief_survives_a_nonsense_root(profile, tmp_path):
     """A brief must never crash - it runs exactly when things are going badly."""
     completed = subprocess.run(
@@ -387,10 +387,10 @@ def test_every_profile_brief_survives_a_nonsense_root(profile, tmp_path):
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
     )
     assert completed.returncode == 0, completed.stderr.decode()
-    assert "Bryggan" in completed.stdout.decode("utf-8")
+    assert "Workspace" in completed.stdout.decode("utf-8")
 
 
-@pytest.mark.parametrize("profile", ["bryggan", "messenger", "free"])
+@pytest.mark.parametrize("profile", ["free"])
 def test_every_profile_brief_stays_small(profile):
     completed = subprocess.run(
         [sys.executable, str(PROFILES / profile / "brief.py"), "--json"],
@@ -400,7 +400,7 @@ def test_every_profile_brief_stays_small(profile):
     assert payload["bytes"] < 14_000
 
 
-@pytest.mark.parametrize("profile", ["bryggan", "messenger", "free"])
+@pytest.mark.parametrize("profile", ["free"])
 def test_every_profile_has_a_handshake_with_the_shared_protocol(profile):
     template = (PROFILES / profile / "handshake.md").read_text(encoding="utf-8")
     for placeholder in ("{{PROTOCOL}}", "{{BRIEF}}", "{{PROJECT_ROOT}}"):
@@ -482,7 +482,7 @@ def test_broken_config_is_loud():
                 encoding="utf-8")
             out = config("list-targets")
             assert out.startswith("CONFIG_ERROR")
-            assert "rad" in out
+            assert "line" in out
         finally:
             shutil.copy(backup, source)
 
@@ -570,13 +570,12 @@ def test_small_logs_are_left_alone(tmp_path):
     assert log.read_text(encoding="utf-8") == "short\n"
 
 
-def test_bootstrap_tells_the_model_it_can_shut_bryggan_down():
+def test_bootstrap_tells_the_model_it_can_shut_webagent_dock_down():
     """The model can only offer what the first prompt told it about."""
     boot = (Path(__file__).parent / "profiles" / "_bootstrap.md").read_text(encoding="utf-8")
     assert '"action":"shutdown"' in boot
-    for phrase in ("stäng bryggan", "avsluta bryggan"):
-        assert phrase in boot.lower(), phrase
-    assert "Safari-fliken lämnas orörd" in boot
+    assert "end webagent dock" in boot.lower()
+    assert "browser tab is left untouched" in boot.lower()
 
 
 def test_protocol_lists_shutdown_as_an_action():
@@ -594,12 +593,12 @@ def test_shutdown_is_a_controller_action_not_a_runner_one(project):
 
 def test_config_lists_targets():
     rows = [r for r in config("list-targets").split("|~~|") if r]
-    assert len(rows) >= 3
+    assert len(rows) >= 1
     ids = [r.split("|~|")[0] for r in rows]
-    assert {"bryggan", "messenger", "free"} <= set(ids)
+    assert "workspace" in ids
 
 
-@pytest.mark.parametrize("target_id", ["bryggan", "messenger", "free"])
+@pytest.mark.parametrize("target_id", ["workspace"])
 def test_every_target_resolves_to_nine_fields(target_id):
     """AppleScript indexes these positionally; a short record is a crash."""
     fields = config("target", target_id).split("|~|")
@@ -614,14 +613,8 @@ def test_config_refuses_broad_roots(bad):
     assert config("check-root", bad).startswith("REFUSED")
 
 
-def test_home_is_allowed_on_purpose():
-    """David asked for the home folder to be usable as a project root.
-
-    It is a wide grant - everything under ~ becomes reachable, including
-    ~/Library, Messages, keys and browser profiles - so it is asserted here
-    rather than left to look like an oversight if someone reads the guard list.
-    """
-    assert config("check-root", str(Path.home())) == "OK"
+def test_config_refuses_home_as_a_broad_root():
+    assert config("check-root", str(Path.home())).startswith("REFUSED")
 
 
 def test_config_accepts_a_real_project():
@@ -643,7 +636,7 @@ def test_runner_refuses_a_broad_root(tmp_path):
 
 
 def test_runner_accepts_an_unmarked_project(tmp_path):
-    """messenger-skill has no AGENTS.md/README.md; that must be fine now."""
+    """A normal project need not contain a special marker file."""
     root = tmp_path / "plain" / "project"
     root.mkdir(parents=True)
     (root / "note.txt").write_text("hi\n", encoding="utf-8")

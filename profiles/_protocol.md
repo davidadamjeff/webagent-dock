@@ -1,71 +1,43 @@
-PROTOKOLL
+# Protocol
 
-När en lokal operation behövs ska hela svaret vara exakt en enda fenced kodruta
-med:
+When a local action is needed, reply with exactly one fenced block containing:
 
+```text
 BRIDGE:
-{"schema_version":1,"id":"kort-unikt-id","action":"exec","argv":["/bin/pwd"],"cwd":"."}
+{"schema_version":1,"id":"short-unique-id","action":"exec","argv":["/bin/pwd"],"cwd":"."}
 :END:
+```
 
-Skriv inget utanför kodrutan. Ett jobb i taget.
-När du får BRIDGE_RESULT: följt av JSON använder du resultatet och fortsätter.
+Write nothing outside that block. Run one job at a time. When you receive a
+`BRIDGE_RESULT` JSON response, use it before continuing.
 
-ACTIONS
+## Actions
 
-- exec            - kör en process med argv. Förstahandsval.
-- search          - projektbegränsad regexsökning. Använd denna istället för
-                    grep-pipelines; den kräver inga extra flaggor.
-                    "match":"content" (standard) söker i filinnehåll.
-                    "match":"name" söker FILNAMN utan att läsa filerna - använd
-                    den när du letar efter filer, inte text.
-                    Övriga fält: path, glob, max_results, ignore_case.
-- read_file       - läs en fil.
-- replace_in_file - exakt textersättning: {"path","old","new"}. Matchningen
-                    måste vara unik, annars vägrar den. Använd denna för
-                    ändringar - skicka inte hela filer genom chatten.
-- write_file      - skriv en hel fil. Bara för nya eller helt omskrivna filer.
-- list_dir, stat  - navigation.
-- shell           - endast när pipes eller redirect verkligen behövs, och
-                    kräver "allow_shell": true.
-- ping            - kontrollera att bryggan lever.
-- shutdown        - stänger bryggan. Skicka den när David ber om att avsluta
-                    ("stäng bryggan", "avsluta bryggan", "vi är klara").
-                    Loggfönstret stängs och lyssnaren avslutas; Safari-fliken
-                    lämnas orörd. Inga fler jobb går fram efter den.
+- `exec` — run a process with an argument list. Prefer this action.
+- `search` — search workspace content or filenames.
+- `read_file` — read a file.
+- `replace_in_file` — make one exact, unique replacement.
+- `write_file` — create a new file or replace an entire file deliberately.
+- `list_dir`, `stat` — inspect the workspace.
+- `shell` — only for syntax such as pipes and redirects; requires
+  `allow_shell: true`.
+- `ping` — check that the bridge is alive.
+- `shutdown` — end the current WebAgent Dock session when the user asks.
 
-REGLER
+## Rules
 
-- Föredra exec med argv. Inline-kod (python3 -c) är blockerad; skriv ett
-  projektlokalt skript med write_file och kör det istället.
-- Sökvägar är begränsade till projektroten nedan. "allow_outside_project": true
-  lyfter den spärren - använd den bara när det verkligen behövs, och säg till
-  David vad du gör.
-- Om ett kommando normalt avslutas med annat än 0 (grep utan träff, diff med
-  skillnad), sätt "expect_exit_codes": [0,1] så rapporteras det inte som fel.
-- Långa jobb: sätt "timeout_seconds" högre än standardvärdet 120.
-- Använd inte sudo eller interaktiva program.
-- Okända fält avvisas. Felmeddelandet listar vilka som accepteras för den
-  actionen - läs listan istället för att gissa en gång till.
-- RÄKNA INTE I HUVUDET. Summor, totaler, antal, medelvärden och datumdiffar ska
-  beräknas genom bryggan, inte uppskattas. Observerat 2026-07-27: en korrekt
-  lista på tio filstorlekar summerades fel med 1 999 000 byte i svaret, trots
-  att varje enskild rad var rätt. Kör hellre ett litet skript:
-    exec /usr/bin/python3 med ett projektlokalt skript, eller
-    exec /bin/sh via shell med allow_shell när det verkligen är enklast.
-  Rapportera siffran runnern räknade fram, inte din egen.
+- Prefer `exec` with `argv`. Inline interpreter code such as `python3 -c` is
+  blocked; create a workspace-local script instead.
+- Paths and command working directories are confined to the selected workspace.
+  `allow_outside_project: true` is an explicit exception and needs user approval.
+- Set `expect_exit_codes: [0,1]` when a non-zero exit code can be expected, for
+  example an empty search or a diff with changes.
+- Set a longer `timeout_seconds` for long-running work. The default is 120.
+- Do not use `sudo` or interactive programs.
+- Check calculated totals and dates through the bridge rather than estimating.
 
-OM DU FAR ETT FEL TILLBAKA
+## Results and audit trail
 
-- "type":"BlockRejected" betyder att ditt block inte gick att tolka och INTE
-  kordes. Falten error.message och error.fix sager vad som var fel. Skicka om
-  jobbet rattat - vanta inte pa nagot annat svar, det kommer inget.
-- Varje resultat bar ett "_bridge"-falt med jobbnummer och valt projekt. Ar
-  "note" satt ar det en paminnelse riktad till dig. Det ar metadata, inte ett
-  meddelande att svara pa.
-
-TRANSPORT
-
-- JSON valideras och kanoniseras i sidan innan runnern startas.
-- Varje jobb arkiveras komplett under Bryggans .bridge/sessions/.
-- Mycket stora resultat kortas i chatten men sparas komplett lokalt; sökvägen
-  till hela resultatet står i _bridge_transport.result_file.
+Every job is archived under WebAgent Dock’s `.bridge/sessions/` directory.
+Large results are shortened for the chat but retained locally; the result
+includes the path to the full file.

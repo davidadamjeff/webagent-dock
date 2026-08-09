@@ -229,34 +229,8 @@
   },
   "targets": [
     {
-      "id": "bryggan",
-      "label": "Bryggan - arbeta pa bryggan sjalv",
-      "root": "{bryggan}",
-      "handshake": "profiles/bryggan/handshake.md",
-      "brief": [
-        "/usr/bin/python3",
-        "{bryggan}/profiles/bryggan/brief.py",
-        "--root",
-        "{root}"
-      ],
-      "modes": []
-    },
-    {
-      "id": "messenger",
-      "label": "Messenger-export - iMessage-historik",
-      "root": "{icloud}/01_Projekt/Utveckling/messenger-skill",
-      "handshake": "profiles/messenger/handshake.md",
-      "brief": [
-        "/usr/bin/python3",
-        "{bryggan}/profiles/messenger/brief.py",
-        "--root",
-        "{root}"
-      ],
-      "modes": []
-    },
-    {
-      "id": "free",
-      "label": "Fritt - jag valjer katalog och beskriver sjalv",
+      "id": "workspace",
+      "label": "Choose a workspace",
       "root": "{icloud}",
       "ask_root": true,
       "handshake": "profiles/free/handshake.md",

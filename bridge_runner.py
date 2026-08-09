@@ -121,16 +121,12 @@ SHELL_RISK_PATTERN = re.compile(
 
 
 
-# Roots that must never become a project root. Bryggan is no longer tied to one
-# repository, so the old "must contain AGENTS.md and README.md" rule stopped
-# making sense - messenger-skill has neither, and demanding a marker file in
-# every future folder is a rule you forget exactly once. The real risk was never
-# a missing marker; it is a mistyped or over-broad root handing the assistant the
-# whole machine. So: any directory is acceptable EXCEPT the ones below.
-# NOTE: the home folder is deliberately ALLOWED as a project root on
-# David's request. That is a wide grant - everything under ~ becomes
-# reachable, including ~/Library, Messages, keys and browser profiles -
-# so the remaining entries only stop the genuinely catastrophic ones.
+# Roots that must never become a project root. A marker file is not a meaningful
+# security boundary: the real risk is a mistyped or over-broad root handing a web
+# AI the whole machine. Any normal project directory is acceptable except the
+# broad roots below.
+# The home directory is forbidden. It is broad enough to include browser
+# profiles, messages and keys, which is not a safe default for a web AI.
 FORBIDDEN_ROOTS = frozenset(
     str(path)
     for path in (
@@ -144,6 +140,7 @@ FORBIDDEN_ROOTS = frozenset(
         Path("/etc"),
         Path("/var"),
         Path("/tmp"),
+        Path.home(),
         Path.home() / "Library",
     )
 )
