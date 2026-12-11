@@ -217,9 +217,9 @@ def test_search_by_name_finds_files_without_reading_them(project):
     """Verified live 2026-07-27: ChatGPT reached for search to list files by
     name and invented "type": "path". Content-only search read the whole tree
     for zero matches."""
-    (project / "tmp" / "David-Anna-2026-07-20-json.txt").write_text("x\n", encoding="utf-8")
-    (project / "tmp" / "David-Agnes-2026-07-01-json.txt").write_text("x\n", encoding="utf-8")
-    out = run_request(project, req(action="search", pattern=r"David-Anna-.*\.txt",
+    (project / "tmp" / "Alex-Sam-2026-07-20-json.txt").write_text("x\n", encoding="utf-8")
+    (project / "tmp" / "Alex-Kim-2026-07-01-json.txt").write_text("x\n", encoding="utf-8")
+    out = run_request(project, req(action="search", pattern=r"Alex-Sam-.*\.txt",
                                    path="tmp", match="name"))
     assert out["ok"] is True
     assert out["data"]["match_count"] == 1
@@ -492,7 +492,7 @@ def test_applescript_stays_utf8():
 
     It has already happened once: the file came back as MacRoman, git treated it
     as binary and showed 'Binary files differ' instead of a diff, and every
-    Swedish character plus the continuation glyph broke. Fail loudly rather than
+    non-ASCII character, including the continuation glyph, broke. Fail loudly rather than
     discover it in a diff three weeks later. Fix with:
       python3 -c "p='Bryggan.applescript';import io;\
         open(p,'w',encoding='utf-8').write(open(p,'rb').read().decode('mac_roman'))"
@@ -519,7 +519,7 @@ def test_applescript_stays_utf8():
             "MacRoman?): %s" % exc
         )
     assert "\u00ac" in text, "the AppleScript continuation glyph is missing"
-    assert "\u00e4" in text or "\u00f6" in text, "Swedish characters are mangled"
+    assert "\u00c2\u00ac" not in text, "continuation glyphs were mangled into MacRoman pairs"
 
 
 def test_applescript_compiles():

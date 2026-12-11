@@ -1,8 +1,8 @@
-﻿-- Bryggan 5.0
+﻿-- WebAgent Dock 5.0 (internal name: Bryggan, "the bridge")
 --
 -- Robust signature-based Safari listener for bridge_runner.py.
 --
--- Bryggan is started deliberately, when David wants ChatGPT to take over the
+-- Bryggan is started deliberately, when the user wants a web AI to take over the
 -- work. That moment IS the product: everything after the handshake was already
 -- solid, but the handover itself used to be a reading list. Version 4 replaced
 -- it with a generated picture of where the work actually stands.
@@ -90,7 +90,7 @@ on runBridge()
 	set scriptPath to my removeTrailingSlash(scriptPath)
 	
 	if scriptPath is "" then
-		error "Kunde inte fastställa Bryggans sökväg. Spara AppleScriptet först."
+		error "Could not determine the WebAgent Dock folder. Save the AppleScript first."
 	end if
 	
 	set bridgeHome to my parentDirectory(scriptPath)
@@ -150,7 +150,7 @@ on runBridge()
 	set targetURL to item 3 of targetInfo
 	
 	my waitForPromptBox(targetWindowId, targetTabIndex)
-	my logStatus(bridgeHome, "CHAT | Connected to " & targetURL & " (Fönster-ID: " & targetWindowId & ", Flik: " & targetTabIndex & ")")
+	my logStatus(bridgeHome, "CHAT | Connected to " & targetURL & " (window ID: " & targetWindowId & ", tab: " & targetTabIndex & ")")
 	
 	set lastHandledSignature to my latestBridgeBlockSignature(targetWindowId, targetTabIndex)
 	
@@ -207,7 +207,7 @@ on runBridge()
 				set candidateStableCount to 0
 				
 				my logStatus(bridgeHome, ¬
-					"CHAT | Reattached to " & targetURL & " (Fönster-ID: " & targetWindowId & ", Flik: " & targetTabIndex & ")")
+					"CHAT | Reattached to " & targetURL & " (window ID: " & targetWindowId & ", tab: " & targetTabIndex & ")")
 			end if
 			
 			set probeResult to my latestBridgeJobProbe(targetWindowId, targetTabIndex)
@@ -505,7 +505,7 @@ on loadProvider(configReaderPath)
 	set fieldItems to my splitText(detail, "|~|")
 
 	if (count of fieldItems) is less than 14 then
-		error "Kunde inte läsa providerdefinitionen ur config.json."
+		error "Could not read the provider definition from config.json."
 	end if
 
 	set providerId to item 1 of fieldItems
@@ -575,7 +575,7 @@ on readConfig(configReaderPath, argumentList)
 	try
 		set replyText to do shell script commandText
 	on error errorMessage number errorNumber
-		error "config.json kunde inte läsas (" & errorNumber & "): " & errorMessage
+		error "config.json could not be read (" & errorNumber & "): " & errorMessage
 	end try
 	
 	-- The reader exits 3 and prints CONFIG_ERROR when the JSON will not parse.
@@ -600,11 +600,11 @@ on generateBrief(configReaderPath, targetId, projectRoot, handoverMode, handover
 		set briefSpec to my readConfig(configReaderPath, ¬
 			{"brief", targetId, "--root", projectRoot})
 	on error
-		return "(Ingen lägesbild konfigurerad för " & targetId & ".)"
+		return "(No status brief configured for " & targetId & ".)"
 	end try
 	
 	if briefSpec is "" then
-		return "(Ingen lägesbild konfigurerad för " & targetId & ".)"
+		return "(No status brief configured for " & targetId & ".)"
 	end if
 	
 	set briefArguments to my splitText(briefSpec, "|~~|")
@@ -625,7 +625,7 @@ on generateBrief(configReaderPath, targetId, projectRoot, handoverMode, handover
 	try
 		return do shell script commandText
 	on error errorMessage number errorNumber
-		return "(Lägesbilden kunde inte genereras: " & errorMessage & ")"
+		return "(The status brief could not be generated: " & errorMessage & ")"
 	end try
 end generateBrief
 
@@ -672,14 +672,14 @@ on handleSetTarget(requestJSON, configReaderPath, bridgeHome)
 	
 	if detail is "" then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
-			"okänt target: " & wantedId, my targetMenuText(configReaderPath))}
+			"unknown target: " & wantedId, my targetMenuText(configReaderPath))}
 	end if
 	
 	set detailItems to my splitText(detail, "|~|")
 	
 	if (count of detailItems) is less than 9 then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
-			"ofullständig targetdefinition för " & wantedId, "")}
+			"incomplete target definition for " & wantedId, "")}
 	end if
 	
 	set chosenLabel to item 2 of detailItems
@@ -692,8 +692,8 @@ on handleSetTarget(requestJSON, configReaderPath, bridgeHome)
 	
 	if askRoot and wantedRoot is "" then
 		return {"", "", "", "", my controlErrorJSON(requestId, ¬
-			"det här läget kräver en katalog. Fråga David vilken, och skicka " & ¬
-			"om med \"root\":\"/absolut/sokvag\".", "")}
+			"this mode needs a folder. Ask the user which one, and resend " & ¬
+			"with \"root\":\"/absolute/path\".", "")}
 	end if
 	
 	set verdict to my readConfig(configReaderPath, {"check-root", chosenRoot})
@@ -824,8 +824,8 @@ end targetMenuText
 
 on noTargetJSON(configReaderPath)
 	return my controlErrorJSON("no-target", ¬
-		"Inget projekt är valt än, så inga filoperationer är tillåtna. " & ¬
-		"Fråga David vilket projekt det gäller och kör set_target först.", my targetMenuText(configReaderPath))
+		"No workspace is selected yet, so no file operations are allowed. " & ¬
+		"Ask the user which workspace to use and run set_target first.", my targetMenuText(configReaderPath))
 end noTargetJSON
 
 on controlErrorJSON(requestId, messageText, menuText)
@@ -850,10 +850,10 @@ on buildBootstrap(bridgeHome, configReaderPath, runnerPath, targetURL, restoredL
 	if my fileExists(templatePath) then
 		set templateText to my readUTF8File(templatePath)
 	else
-		set templateText to "BRYGGAN ÄR ANSLUTEN" & linefeed & linefeed & ¬
-			"Fråga David vilket projekt det gäller och skicka sedan:" & linefeed & ¬
+		set templateText to "WEBAGENT DOCK IS CONNECTED" & linefeed & linefeed & ¬
+			"Ask the user which workspace to use, then send:" & linefeed & ¬
 			"BRIDGE:" & linefeed & ¬
-			"{\"schema_version\":1,\"id\":\"valj\",\"action\":\"set_target\",\"target\":\"<id>\"}" & linefeed & ¬
+			"{\"schema_version\":1,\"id\":\"choose\",\"action\":\"set_target\",\"target\":\"<id>\"}" & linefeed & ¬
 			":END:" & linefeed & linefeed & "{{TARGETS}}"
 	end if
 	
@@ -867,9 +867,9 @@ on buildBootstrap(bridgeHome, configReaderPath, runnerPath, targetURL, restoredL
 	set resumeText to ""
 	
 	if restoredId is not "" then
-		set resumeText to "Senast valda projekt var **" & restoredLabel & ¬
-			"** [" & restoredId & "] och det är fortfarande aktivt." & linefeed & ¬
-			"Fråga David om han vill fortsätta där eller byta till något annat." & ¬
+		set resumeText to "The last selected workspace was **" & restoredLabel & ¬
+			"** [" & restoredId & "] and it is still active." & linefeed & ¬
+			"Ask the user whether to continue there or switch to another." & ¬
 			linefeed
 	end if
 	
@@ -1212,12 +1212,12 @@ end prepareResultForChat
 -- MARK: - Safari tab handling
 
 on findChatGPTTab(bridgeHome)
-	my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Söker efter Safari-flik...")
+	my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Looking for a Safari tab...")
 	tell application "Safari"
 		activate
 		
 		if (count of windows) is 0 then
-			my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Inga fönster hittades. Skapar nytt.")
+			my logDebug(bridgeHome, "DEBUG | findChatGPTTab | No windows found. Creating one.")
 			make new document with properties {URL:targetConversationURL}
 			delay 1
 			return {id of front window, 1, targetConversationURL}
@@ -1238,7 +1238,7 @@ on findChatGPTTab(bridgeHome)
 						if candidateText contains "chatgpt.com" and candidateText contains preferredConversationFragment then
 							set current tab of safariWindow to safariTab
 							set wId to id of safariWindow
-							my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Hittade exakt konversation i fönster-ID " & wId & ", flik-index " & tabNumber)
+							my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Found the exact conversation in window ID " & wId & ", tab index " & tabNumber)
 							return {wId, tabNumber, candidateText}
 						end if
 					end if
@@ -1258,14 +1258,14 @@ on findChatGPTTab(bridgeHome)
 					if my isPreferredChatURL(candidateURL) then
 						set current tab of safariWindow to safariTab
 						set wId to id of safariWindow
-						my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Hittade projekt-matchande flik i fönster-ID " & wId & ", flik-index " & tabNumber)
+						my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Found a project-matching tab in window ID " & wId & ", tab index " & tabNumber)
 						return {wId, tabNumber, candidateURL as text}
 					end if
 				end try
 			end repeat
 		end repeat
 		
-		my logDebug(bridgeHome, "DEBUG | findChatGPTTab | Hittade ingen passande flik, skapar ny.")
+		my logDebug(bridgeHome, "DEBUG | findChatGPTTab | No matching tab found, creating one.")
 		
 		-- Nothing usable is open. Create ONE tab and wait for it to load.
 		--
@@ -1273,7 +1273,7 @@ on findChatGPTTab(bridgeHome)
 		-- about:blank until it loads, so the next call did not recognise it and
 		-- made another one - tabs forever. Worse when the target URL cannot load
 		-- at all: the configured project conversation had become inaccessible to
-		-- the logged-in account ("Du har inte åtkomst till det här projektet"),
+		-- the logged-in account ("You do not have access to this project"),
 		-- so the URL never matched and the loop never terminated.
 		--
 		-- So: wait for a real URL, and if it never becomes usable, say so
@@ -1283,7 +1283,7 @@ on findChatGPTTab(bridgeHome)
 		if openURL is "" then set openURL to "https://" & providerDomain & "/"
 		
 		my logStatus(bridgeHome, ¬
-			"DEBUG | findChatGPTTab | Inget anvandbart oppet. Skapar EN flik: " & openURL)
+			"DEBUG | findChatGPTTab | Nothing usable open. Creating ONE tab: " & openURL)
 		
 		-- Already inside the handler's tell application "Safari" block.
 		set safariWindow to front window
@@ -1358,7 +1358,7 @@ on targetStillExists(targetWindowId, targetTabIndex, bridgeHome)
 	try
 		tell application "Safari"
 			if not (exists window id targetWindowId) then
-				my logDebug(bridgeHome, "DEBUG | targetStillExists | Fönster-ID " & targetWindowId & " existerar inte längre.")
+				my logDebug(bridgeHome, "DEBUG | targetStillExists | Window ID " & targetWindowId & " no longer exists.")
 				return false
 			end if
 			
@@ -1366,7 +1366,7 @@ on targetStillExists(targetWindowId, targetTabIndex, bridgeHome)
 			set tabCount to count of tabs of safariWindow
 			
 			if targetTabIndex is less than 1 or targetTabIndex is greater than tabCount then
-				my logDebug(bridgeHome, "DEBUG | targetStillExists | Flik-index " & targetTabIndex & " är ogiltigt (fönstret har " & tabCount & " flikar).")
+				my logDebug(bridgeHome, "DEBUG | targetStillExists | Tab index " & targetTabIndex & " is invalid (the window has " & tabCount & " tabs).")
 				return false
 			end if
 			
@@ -1400,13 +1400,13 @@ end targetStillExists
 on runJavaScript(targetWindowId, targetTabIndex, javascriptText)
 	tell application "Safari"
 		if not (exists window id targetWindowId) then
-			error "Safari-fönstret (ID " & targetWindowId & ") finns inte längre."
+			error "The Safari window (ID " & targetWindowId & ") no longer exists."
 		end if
 		
 		set safariWindow to window id targetWindowId
 		
 		if targetTabIndex is less than 1 or targetTabIndex is greater than (count of tabs of safariWindow) then
-			error "Safari-fliken (Index " & targetTabIndex & ") saknas i fönstret."
+			error "The Safari tab (index " & targetTabIndex & ") is missing from the window."
 		end if
 		
 		return do JavaScript javascriptText in tab targetTabIndex of safariWindow
@@ -1460,7 +1460,7 @@ on waitForPromptBox(targetWindowId, targetTabIndex)
 	
 	repeat
 		if ((current date) - startedAt) > composerTimeoutSeconds then
-			error "ChatGPTs textruta blev inte tillgänglig."
+			error "The chat input box did not become available."
 		end if
 		
 		set stateText to my runJavaScript(targetWindowId, ¬
@@ -1485,7 +1485,7 @@ on sendChatMessage(targetWindowId, targetTabIndex, messageText)
 		
 		if insertResult is "NO_INPUT" then
 			if attemptNumber is greater than or equal to sendAttempts then
-				error "Hittade inte ChatGPTs textruta."
+				error "Could not find the chat input box."
 			end if
 		else if insertResult is "EMPTY" then
 			if attemptNumber is greater than or equal to sendAttempts then
@@ -1509,8 +1509,8 @@ on sendChatMessage(targetWindowId, targetTabIndex, messageText)
 		end if
 		
 		if attemptNumber is greater than or equal to sendAttempts then
-			error "ChatGPTs sändknapp blev inte klickbar efter " & ¬
-				attemptNumber & " försök."
+			error "The send button did not become clickable after " & ¬
+				attemptNumber & " attempts."
 		end if
 		
 		delay 1
@@ -1636,7 +1636,7 @@ on waitForComposerReady(targetWindowId, targetTabIndex)
 	
 	repeat
 		if ((current date) - startedAt) > composerTimeoutSeconds then
-			error "Tidsgränsen överskreds vid inklistring i ChatGPT."
+			error "Timed out while pasting into the chat."
 		end if
 		
 		set stateText to my runJavaScript(targetWindowId, ¬
@@ -1673,12 +1673,12 @@ on verifyRunner(runnerPath)
 			"/usr/bin/python3 " & quoted form of runnerPath & ¬
 			" --self-test"
 	on error errorMessage number errorNumber
-		error "bridge_runner.py klarade inte självtestet (" & ¬
+		error "bridge_runner.py failed its self-test (" & ¬
 			errorNumber & "): " & errorMessage
 	end try
 	
 	if testOutput does not contain "BRIDGE_RUNNER_SELF_TEST=OK" then
-		error "Runnerns självtest gav oväntat svar: " & testOutput
+		error "The runner self-test gave an unexpected answer: " & testOutput
 	end if
 end verifyRunner
 
