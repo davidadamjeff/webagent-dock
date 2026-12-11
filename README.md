@@ -1,10 +1,10 @@
 # WebAgent Dock
 
-> Give your favorite AI (like ChatGPT or Gemini) access to your local system while saving your Codex and Cowork.
+> Let the AI you already chat with in Safari (ChatGPT, Gemini, Claude …) read, edit and run things in a folder on your Mac, without spending your Codex or Cowork quota.
 
 WebAgent Dock is a local, auditable bridge for AI web apps such as ChatGPT and Gemini. Start it deliberately from your Mac, choose a workspace, and the AI can read and edit files or run commands inside that workspace.
 
-It is for people who want the hands-on workflow of a coding agent while using an AI service in Safari.
+It is for people who want the hands-on workflow of a coding agent while using the AI subscription they already pay for in the browser. No API keys, no hosted relay: it drives the Safari tab you already have open.
 
 ## At a glance
 
@@ -79,7 +79,7 @@ Read [Creating profiles](docs/creating-profiles.md) for the full guide.
 
 ## Supported services
 
-The included configuration has adapters for ChatGPT, Gemini, Meta AI, Claude, Grok, DeepSeek, Qwen, Mistral, and Kimi. Browser automation is inherently fragile; only adapters marked `verified: true` in `config.json` have completed a real end-to-end test. If a service changes its UI, update the selectors and test the full round trip before relying on it.
+The included configuration has adapters for ChatGPT, Gemini, Meta AI, Claude, Grok, DeepSeek, Qwen, Mistral, and Kimi, with selectors for both English and Swedish UI labels. Browser automation is inherently fragile; only adapters marked `verified: true` in `config.json` have completed a real end-to-end test. If a service changes its UI, update the selectors and test the full round trip before relying on it.
 
 ## Privacy and safety
 
