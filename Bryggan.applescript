@@ -1,4 +1,5 @@
-﻿-- WebAgent Dock 5.0 (internal name: Bryggan, "the bridge")
+﻿-- WebAgent Dock (internal name: Bryggan, "the bridge"). Versions 4 and 5 below are from
+-- before it became public.
 --
 -- Robust signature-based Safari listener for bridge_runner.py.
 --
@@ -32,13 +33,14 @@
 -- Safari requirement:
 -- Develop > Allow JavaScript from Apple Events
 --
--- Accessibility requirement:
--- Script Editor/Bryggan must be allowed to control Safari through System Events.
+-- Automation requirement:
+-- The app that starts the script (usually Terminal) must be allowed to control Safari and
+-- System Events. Nothing here clicks or types, so Accessibility is not needed.
 
 use scripting additions
 
 property bridgeName : "WebAgent Dock"
-property bridgeVersion : "0.1"
+property bridgeVersion : "0.2.0"
 
 -- Set from config.json by askTarget(). A hardcoded conversation id is stale the
 -- moment a new conversation is started, and it fails at the worst possible time.

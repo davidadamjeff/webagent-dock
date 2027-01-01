@@ -537,6 +537,15 @@ def test_applescript_compiles():
         assert done.returncode == 0, done.stdout.decode()
 
 
+def test_the_changelog_starts_with_this_version():
+    import re as _re
+    here = Path(__file__).parent
+    script = (here / "Bryggan.applescript").read_text(encoding="utf-8-sig")
+    version = _re.search(r'property bridgeVersion : "(.+)"', script).group(1)
+    changelog = (here / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert _re.findall(r"^## v(\S+)", changelog, _re.M)[0] == version
+
+
 def test_log_rotation_trims_and_keeps_the_tail(tmp_path):
     """Retention only pruned .bridge/sessions; the logs grew without limit."""
     root = tmp_path / "audit"

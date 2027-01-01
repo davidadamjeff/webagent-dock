@@ -1,5 +1,7 @@
 # WebAgent Dock
 
+[![Tests](https://github.com/davidadamjeff/webagent-dock/actions/workflows/tests.yml/badge.svg)](https://github.com/davidadamjeff/webagent-dock/actions/workflows/tests.yml)
+
 > Let the AI you already chat with in Safari (ChatGPT, Gemini, Claude …) read, edit and run things in a folder on your Mac, without spending your Codex or Cowork quota.
 
 WebAgent Dock is a local, auditable bridge for AI web apps such as ChatGPT and Gemini. Start it deliberately from your Mac, choose a workspace, and the AI can read and edit files or run commands inside that workspace.
@@ -19,7 +21,7 @@ It is for people who want the hands-on workflow of a coding agent while using th
 
 ## Quick start
 
-**Requirements:** macOS, Safari, Python 3.9+, and an account with a supported AI web app. In Safari, enable **Develop → Allow JavaScript from Apple Events**. macOS will also ask for Accessibility permission for the launcher.
+**Requirements:** macOS, Safari, Python 3.9+, and an account with a supported AI web app. In Safari, enable **Develop → Allow JavaScript from Apple Events**. macOS will also ask whether Terminal may control Safari and System Events.
 
 ```bash
 git clone https://github.com/davidadamjeff/webagent-dock.git
@@ -28,6 +30,8 @@ python3 webagent_dock.py init
 python3 webagent_dock.py doctor
 open "Start WebAgent Dock.command"
 ```
+
+If something doesn't work, see [troubleshooting](docs/troubleshooting.md).
 
 Open ChatGPT, Gemini, or another configured service in Safari before launching. The AI will ask which workspace to use. Choose **Choose a workspace** and give it an absolute path, or add a reusable workspace first:
 
@@ -95,7 +99,7 @@ Read the complete [security notes](docs/security.md) before using it with real w
 ## Development
 
 ```bash
-python3 -m pytest . -q
+uv run --with pytest python -m pytest . -q
 python3 bridge_runner.py --self-test
 osacompile -o /tmp/webagent-dock.scpt Bryggan.applescript
 ```

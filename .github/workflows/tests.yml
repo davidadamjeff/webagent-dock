@@ -1,0 +1,23 @@
+name: Tests
+on:
+  push:
+    branches: [master]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest  # osacompile only exists on macOS
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get uv
+        run: brew install --quiet uv
+      - name: Check the AppleScript
+        run: osacompile -o "$RUNNER_TEMP/webagent-dock.scpt" Bryggan.applescript
+      - name: Check the runner and the configuration with the Mac's own Python
+        run: |
+          /usr/bin/python3 bridge_runner.py --self-test
+          /usr/bin/python3 webagent_dock.py doctor
+      - name: Test
+        run: uv run --with pytest python -m pytest . -q
